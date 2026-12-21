@@ -55,6 +55,17 @@ if (invalidResult.valid) {
 
 console.log('order validation checks passed');
 
+assert.equal(validateOrderItems([
+  { productId: 'p1', name: 'Roasted Makhana', size: '250g', quantity: 1.5 }
+], catalog).valid, false);
+assert.equal(validateOrderItems([
+  { productId: 'p1', name: 'Roasted Makhana', size: '250g', quantity: 6 },
+  { productId: 'p1', name: 'Roasted Makhana', size: '250g', quantity: 6 }
+], catalog).valid, false);
+assert.match(validateOrderItems([
+  { productId: 'p1', name: 'Roasted Makhana', size: '250g', quantity: 1 }
+], [{ ...catalog[0], stock: 0 }]).messages.join(' '), /out of stock/);
+
 execSync('npx tsc --ignoreConfig --target ES2022 --module ES2022 --moduleResolution bundler --sourceMap --inlineSources --outDir .tmp-coverage/server-order-validation functions/src/order-validation.ts', { stdio: 'inherit' });
 const { validateCheckoutRequest, priceCheckout } = await import(new URL('../.tmp-coverage/server-order-validation/order-validation.js', import.meta.url).href);
 const checkout = {

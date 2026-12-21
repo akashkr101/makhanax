@@ -1,4 +1,4 @@
-import { Component, effect, inject, input, output, signal } from '@angular/core';
+import { Component, computed, effect, inject, input, output, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { AddressBookService, AddressCategory } from '../../core/services/address-book.service';
 import { AuthService } from '../../core/services/auth.service';
@@ -29,6 +29,12 @@ export class CheckoutComponent {
   protected readonly placingOrder = signal(false);
   protected readonly orderError = signal('');
   readonly items = input<CartItem[]>([]);
+  protected readonly stockError = computed(() => {
+    if (!this.productService.loaded()) return 'Checking current stock. Please wait.';
+    return this.productService.error() || validateOrderItems(this.items().map((item) => ({
+      productId: item.product.id, name: item.product.name, size: item.product.size, quantity: item.quantity
+    })), this.productService.products()).messages.join(' ');
+  });
   readonly back = output<void>();
   readonly orderPlaced = output<void>();
   protected paymentMethod: PaymentDetails['method'] = 'cod';
@@ -142,6 +148,8 @@ export class CheckoutComponent {
     this.placingOrder.set(true);
     this.orderError.set('');
     try {
+      await this.productService.refresh();
+      if (this.stockError()) throw new Error(this.stockError());
       // Save delivery address
       await this.addressBookService.save(userId, this.addressCategory, {
         name: this.fullName,

@@ -75,16 +75,13 @@ export class OrderHistoryService {
   }
 
   async updateStatus(orderId: string, status: OrderStatus): Promise<void> {
-    const changes: Partial<OrderRecord> = { status };
-    await updateDoc(doc(this.firestore, 'orders', orderId), changes);
+    const updateStatus = httpsCallable<{ orderId: string; status: OrderStatus }, { stockAdjusted: boolean }>(
+      getFunctions(this.firebaseApp, 'asia-south1'), 'updateOrderStatus', { timeout: 20000 }
+    );
+    const result = await updateStatus({ orderId, status });
+    const changes: Partial<OrderRecord> = { status, stockAdjusted: result.data.stockAdjusted };
     this.allOrders.update((orders) => orders.map((order) => order.id === orderId ? { ...order, ...changes } : order));
     this.orders.update((orders) => orders.map((order) => order.id === orderId ? { ...order, ...changes } : order));
-  }
-
-  async markStockAdjusted(orderId: string): Promise<void> {
-    const changes: Partial<OrderRecord> = { stockAdjusted: true };
-    await updateDoc(doc(this.firestore, 'orders', orderId), changes);
-    this.allOrders.update((orders) => orders.map((order) => order.id === orderId ? { ...order, ...changes } : order));
   }
 
   async markConfirmationEmailSent(orderId: string): Promise<void> {

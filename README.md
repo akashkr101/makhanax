@@ -73,6 +73,39 @@ Actions, select **SonarQube**, choose **Run workflow**, and select a branch.
 Both automatic and manual runs require the self-hosted Windows runner and the
 `SONAR_HOST_URL` and `SONAR_TOKEN` repository secrets.
 
+## Inventory and orders
+
+Stock is the number of packs available for purchase for each product and size.
+Placing an order atomically deducts its quantities on the server. Admin
+confirmation does not deduct them again, and cancellation restores them once.
+Legacy orders without a stock reservation are deducted once when advanced by
+an admin. Concurrent orders cannot reserve the same final units.
+
+The storefront and cart subscribe to live product updates. Items that become
+unavailable remain visible in the cart with a warning and block checkout until
+removed or reduced. Checkout refreshes stock from the server before submission,
+and the server transaction performs the final availability check.
+Saving product details preserves stock consumed while the editor is open.
+An explicit stock edit is rejected if the stock changed since opening it.
+
+Deploy the backend, Firestore rules, and frontend together: the admin status
+action depends on the `updateOrderStatus` callable. CD checks billing before
+deploying anything. Cloud Functions requires Firebase's Blaze plan; a project
+with billing disabled cannot deploy this backend, and the workflow never
+enables billing automatically. The deployment account needs Cloud Functions
+Admin, Firebase Rules Admin, Hosting deployment access, and Service Account
+User on its runtime account.
+
+Run the inventory and access-control regression suite with
+`npm run test:security` after installing the root and backend dependencies.
+It uses the `demo-makhanax` emulators and creates/removes a dummy local SMTP
+override, without accessing production mail secrets. Move any existing
+`functions/.secret.local` aside before running it; it never overwrites that file.
+
+The repository retains only `dev`, `test`, and `prod`. Automatic dependency
+update PRs are disabled to prevent recreating temporary branches; dependency
+alerts remain enabled and updates must be applied explicitly.
+
 ## Running unit tests
 
 To execute unit tests with the [Vitest](https://vitest.dev/) test runner, use the following command:

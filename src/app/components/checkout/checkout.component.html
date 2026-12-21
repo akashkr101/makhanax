@@ -36,7 +36,8 @@
             <label><input type="radio" name="payment" value="netbanking" disabled><span>Net banking<strong>Currently unavailable</strong></span></label>
           </div>
           @if (orderError()) { <p class="address-save-status" role="alert">{{ orderError() }}</p> }
-          <button class="pay-now-button" type="submit" [disabled]="placingOrder()">
+          @if (stockError()) { <p class="address-save-status" role="alert">{{ stockError() }}</p> }
+          <button class="pay-now-button" type="submit" [disabled]="placingOrder() || !!stockError()">
             <span class="pay-icon">✓</span>
             <span class="pay-label">{{ placingOrder() ? 'Placing order...' : 'Place order' }}</span>
             <strong class="money-value">{{ formatPrice(total()) }}</strong>

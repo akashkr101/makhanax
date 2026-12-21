@@ -33,7 +33,7 @@ export function validateOrderItems(
   }
 
   for (const item of items) {
-    if (!item || item.quantity <= 0) {
+    if (!item || !Number.isSafeInteger(item.quantity) || item.quantity <= 0) {
       messages.push(`Invalid quantity for ${item?.name ?? 'an item'}.`);
       continue;
     }
@@ -49,8 +49,13 @@ export function validateOrderItems(
     }
 
     const stockAvailable = product.stock ?? 0;
-    if (item.quantity > stockAvailable) {
-      messages.push(`${product.name} (${product.size}) only has ${stockAvailable} unit(s) left in stock.`);
+    const alreadyRequested = itemTotals
+      .filter((entry) => entry.productId === product.id)
+      .reduce((sum, entry) => sum + entry.quantity, 0);
+    if (item.quantity + alreadyRequested > stockAvailable) {
+      messages.push(stockAvailable === 0
+        ? `${product.name} (${product.size}) is out of stock.`
+        : `${product.name} (${product.size}) only has ${stockAvailable} unit(s) left in stock.`);
       continue;
     }
 
