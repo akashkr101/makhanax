@@ -109,6 +109,16 @@ jobs:
           npm ci --prefix functions
           npm run build --prefix functions
 
+      - name: Identify deployment account
+        run: |
+          node --input-type=module <<'NODE'
+          import { readFileSync } from 'node:fs';
+          const credentials = JSON.parse(readFileSync(process.env.GOOGLE_APPLICATION_CREDENTIALS, 'utf8'));
+          if (!credentials.client_email) throw new Error('Deployment credentials must identify a service account.');
+          console.log(`Deployment account: ${credentials.client_email}`);
+          console.log(`Target Firebase project: ${process.env.FIREBASE_PROJECT_ID}`);
+          NODE
+
       - name: Configure email parameters
         env:
           SMTP_HOST: ${{ vars.SMTP_HOST }}
