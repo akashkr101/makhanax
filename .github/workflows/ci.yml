@@ -161,6 +161,7 @@ jobs:
           format: sarif
           output: trivy-development.sarif
           severity: CRITICAL,HIGH
+          limit-severities-for-sarif: true
           exit-code: '1'
           ignore-unfixed: true
 
@@ -248,6 +249,7 @@ jobs:
           format: sarif
           output: trivy-test.sarif
           severity: CRITICAL,HIGH
+          limit-severities-for-sarif: true
           exit-code: '1'
           ignore-unfixed: true
 
@@ -335,6 +337,7 @@ jobs:
           format: sarif
           output: trivy-production.sarif
           severity: CRITICAL,HIGH
+          limit-severities-for-sarif: true
           exit-code: '1'
           ignore-unfixed: true
 
