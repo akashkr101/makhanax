@@ -143,7 +143,7 @@ jobs:
 
       - name: Build and push development image
         id: publish-development-image
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           push: true
@@ -231,7 +231,7 @@ jobs:
 
       - name: Build and push test image
         id: publish-test-image
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           push: true
@@ -319,7 +319,7 @@ jobs:
 
       - name: Build and push production image
         id: publish-production-image
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           push: true
