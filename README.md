@@ -64,6 +64,15 @@ Each branch has a stable tag and an immutable build tag:
 
 The build number comes from GitHub Actions and the timestamp is UTC.
 
+## SonarQube analysis
+
+SonarQube runs separately from Build CI on pushes to `dev`, `test`, and `prod`.
+An offline Sonar runner or a failed quality gate does not block the build,
+image publishing, or deployment. To run an analysis manually, open GitHub
+Actions, select **SonarQube**, choose **Run workflow**, and select a branch.
+Both automatic and manual runs require the self-hosted Windows runner and the
+`SONAR_HOST_URL` and `SONAR_TOKEN` repository secrets.
+
 ## Running unit tests
 
 To execute unit tests with the [Vitest](https://vitest.dev/) test runner, use the following command:

@@ -1,27 +1,22 @@
 name: SonarQube
 
 on:
-  workflow_call:
-    inputs:
-      coverage-artifact:
-        type: string
-        required: false
-        default: ''
-    secrets:
-      SONAR_TOKEN:
-        required: true
-      SONAR_HOST_URL:
-        required: true
+  push:
+    branches: [dev, test, prod]
   workflow_dispatch:
 
 permissions:
   contents: read
-  actions: read
+
+concurrency:
+  group: sonar-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   sonarqube:
     name: SonarQube analysis
     runs-on: [self-hosted, Windows, X64]
+    timeout-minutes: 45
     steps:
       - name: Check out source commit
         uses: actions/checkout@v4
@@ -47,27 +42,17 @@ jobs:
         shell: powershell -ExecutionPolicy Bypass -File {0}
         run: npm ci
 
-      - name: Download combined test coverage
-        if: inputs.coverage-artifact != ''
-        uses: actions/download-artifact@v4
-        with:
-          name: ${{ inputs.coverage-artifact }}
-          path: coverage
-
-      - name: Install backend dependencies for standalone analysis
-        if: inputs.coverage-artifact == ''
+      - name: Install backend dependencies
         shell: powershell -ExecutionPolicy Bypass -File {0}
         run: npm ci --prefix functions
 
-      - name: Set up Java for standalone security tests
-        if: inputs.coverage-artifact == ''
+      - name: Set up Java for security tests
         uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: 21
 
-      - name: Run standalone tests with coverage
-        if: inputs.coverage-artifact == ''
+      - name: Run tests with coverage
         shell: powershell -ExecutionPolicy Bypass -File {0}
         env:
           FUNCTIONS_DISCOVERY_TIMEOUT: 60
@@ -82,10 +67,6 @@ jobs:
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
           SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
-          GITHUB_EVENT_NAME: ${{ github.event_name }}
-          GITHUB_PR_KEY: ${{ github.event.pull_request.number }}
-          GITHUB_PR_BRANCH: ${{ github.head_ref }}
-          GITHUB_PR_BASE: ${{ github.base_ref }}
         run: |
           $ErrorActionPreference = 'Stop'
           $scannerVersion = '7.2.0.5079'
@@ -99,18 +80,7 @@ jobs:
           if (-not (Test-Path $scannerPath)) {
             throw 'SonarScanner executable was not found after extraction.'
           }
-          $scannerArguments = @('-Dsonar.qualitygate.wait=true')
-          if ($env:GITHUB_EVENT_NAME -eq 'pull_request') {
-            if ([string]::IsNullOrWhiteSpace($env:GITHUB_PR_KEY) -or
-                [string]::IsNullOrWhiteSpace($env:GITHUB_PR_BRANCH) -or
-                [string]::IsNullOrWhiteSpace($env:GITHUB_PR_BASE)) {
-              throw 'Pull request Sonar properties are incomplete.'
-            }
-            $scannerArguments += "-Dsonar.pullrequest.key=$env:GITHUB_PR_KEY"
-            $scannerArguments += "-Dsonar.pullrequest.branch=$env:GITHUB_PR_BRANCH"
-            $scannerArguments += "-Dsonar.pullrequest.base=$env:GITHUB_PR_BASE"
-          }
-          & $scannerPath @scannerArguments
+          & $scannerPath '-Dsonar.qualitygate.wait=true'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Report failed quality gate conditions

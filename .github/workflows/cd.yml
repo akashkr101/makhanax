@@ -9,6 +9,7 @@ on:
 permissions:
   actions: read
   contents: read
+  deployments: read
 
 concurrency:
   group: cd-${{ github.event.workflow_run.head_branch }}
@@ -65,17 +66,29 @@ jobs:
           TARGET_BRANCH: ${{ github.event.workflow_run.head_branch }}
           CURRENT_SHA: ${{ github.event.workflow_run.head_sha }}
           CURRENT_RUN_ID: ${{ github.event.workflow_run.id }}
+          DEPLOY_ENV: ${{ github.event.workflow_run.head_branch == 'dev' && 'development' || github.event.workflow_run.head_branch == 'test' && 'test' || 'production' }}
         run: |
-          RUN_ROWS="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs?branch=$TARGET_BRANCH&event=push&status=success&per_page=20" \
+          RUN_ROWS="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?branch=$TARGET_BRANCH&event=push&status=success&per_page=20" \
             --jq '.workflow_runs[] | [.id, .head_sha] | @tsv')"
           while IFS=$'\t' read -r RUN_ID HEAD_SHA; do
             if [ -n "$RUN_ID" ] && [ "$RUN_ID" != "$CURRENT_RUN_ID" ] && [ "$HEAD_SHA" != "$CURRENT_SHA" ]; then
-              echo "run-id=$RUN_ID" >> "$GITHUB_OUTPUT"
-              echo "head-sha=$HEAD_SHA" >> "$GITHUB_OUTPUT"
-              exit 0
+              DEPLOYMENT_IDS="$(gh api "repos/$GITHUB_REPOSITORY/deployments?environment=$DEPLOY_ENV&sha=$HEAD_SHA&per_page=100" --jq '.[].id')"
+              for DEPLOYMENT_ID in $DEPLOYMENT_IDS; do
+                DEPLOYMENT_STATUS="$(gh api "repos/$GITHUB_REPOSITORY/deployments/$DEPLOYMENT_ID/statuses?per_page=1" --jq '.[0].state // ""')"
+                if [ "$DEPLOYMENT_STATUS" = 'success' ]; then
+                  ARTIFACT_NAME="web-$TARGET_BRANCH-$HEAD_SHA"
+                  ARTIFACT_FOUND="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/artifacts?per_page=100" \
+                    --jq ".artifacts[] | select(.name == \"$ARTIFACT_NAME\" and .expired == false) | .id")"
+                  if [ -n "$ARTIFACT_FOUND" ]; then
+                    echo "run-id=$RUN_ID" >> "$GITHUB_OUTPUT"
+                    echo "head-sha=$HEAD_SHA" >> "$GITHUB_OUTPUT"
+                    exit 0
+                  fi
+                fi
+              done
             fi
           done <<< "$RUN_ROWS"
-          echo 'No previous successful deployment was found.'
+          echo '::warning::No previous successful deployment with an available web artifact was found; hosting rollback will not be available.'
 
       - name: Download previous web artifact
         if: steps.previous-deployment.outputs.run-id != ''
@@ -117,6 +130,7 @@ jobs:
         run: npx --yes firebase-tools@15.33.0 deploy --only functions,firestore:rules --project "$FIREBASE_PROJECT_ID" --non-interactive
 
       - name: Deploy validated frontend
+        id: deploy-frontend
         run: npx --yes firebase-tools@15.33.0 deploy --only hosting --project "$FIREBASE_PROJECT_ID" --non-interactive
 
       - name: Install Playwright Chromium
@@ -125,12 +139,13 @@ jobs:
           npx playwright install --with-deps chromium
 
       - name: Run post-deployment smoke tests
+        id: smoke-tests
         env:
           PLAYWRIGHT_BASE_URL: https://makhanax-${{ github.event.workflow_run.head_branch }}.web.app
         run: npm run test:e2e:ci
 
       - name: Roll back hosting to previous deployment
-        if: failure() && steps.previous-deployment.outputs.run-id != ''
+        if: failure() && steps.deploy-frontend.outcome == 'success' && steps.smoke-tests.outcome == 'failure' && steps.previous-deployment.outputs.run-id != ''
         env:
           PREVIOUS_RUN_ID: ${{ steps.previous-deployment.outputs.run-id }}
         run: |
