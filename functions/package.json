@@ -16,7 +16,7 @@
     "nodemailer": "^10.0.16"
   },
   "devDependencies": {
-    "@types/node": "^22.10.2",
+    "@types/node": "^26.6.12",
     "@types/nodemailer": "^6.4.17",
     "typescript": "~6.0.2"
   }
