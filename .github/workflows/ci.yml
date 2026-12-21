@@ -179,7 +179,7 @@ jobs:
           format: spdx-json
 
       - name: Install Cosign
-        uses: sigstore/cosign-installer@v3.9.2
+        uses: sigstore/cosign-installer@v4.1.4
 
       - name: Sign development images
         env:
@@ -267,7 +267,7 @@ jobs:
           format: spdx-json
 
       - name: Install Cosign
-        uses: sigstore/cosign-installer@v3.9.2
+        uses: sigstore/cosign-installer@v4.1.4
 
       - name: Sign test images
         env:
@@ -355,7 +355,7 @@ jobs:
           format: spdx-json
 
       - name: Install Cosign
-        uses: sigstore/cosign-installer@v3.9.2
+        uses: sigstore/cosign-installer@v4.1.4
 
       - name: Sign production images
         env:
