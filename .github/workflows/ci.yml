@@ -167,7 +167,7 @@ jobs:
             ${{ steps.image-metadata.outputs.dockerhub_tags }}
 
       - name: Scan development image
-        uses: aquasecurity/trivy-action@0.33.1
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: ${{ secrets.DOCKERHUB_USERNAME }}/makhanax:dev
           format: sarif
@@ -254,7 +254,7 @@ jobs:
             ${{ steps.image-metadata.outputs.dockerhub_tags }}
 
       - name: Scan test image
-        uses: aquasecurity/trivy-action@0.33.1
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: ${{ secrets.DOCKERHUB_USERNAME }}/makhanax:test
           format: sarif
@@ -341,7 +341,7 @@ jobs:
             ${{ steps.image-metadata.outputs.dockerhub_tags }}
 
       - name: Scan production image
-        uses: aquasecurity/trivy-action@0.33.1
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: ${{ secrets.DOCKERHUB_USERNAME }}/makhanax:prod
           format: sarif
