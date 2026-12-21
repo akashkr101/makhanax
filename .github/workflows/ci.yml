@@ -172,7 +172,7 @@ jobs:
           sarif_file: trivy-development.sarif
 
       - name: Generate development image SBOM
-        uses: anchore/sbom-action@v0.20.11
+        uses: anchore/sbom-action@v0.24.4
         with:
           image: ${{ secrets.DOCKERHUB_USERNAME }}/makhanax:dev
           artifact-name: makhanax-development-sbom.spdx.json
@@ -260,7 +260,7 @@ jobs:
           sarif_file: trivy-test.sarif
 
       - name: Generate test image SBOM
-        uses: anchore/sbom-action@v0.20.11
+        uses: anchore/sbom-action@v0.24.4
         with:
           image: ${{ secrets.DOCKERHUB_USERNAME }}/makhanax:test
           artifact-name: makhanax-test-sbom.spdx.json
@@ -348,7 +348,7 @@ jobs:
           sarif_file: trivy-production.sarif
 
       - name: Generate production image SBOM
-        uses: anchore/sbom-action@v0.20.11
+        uses: anchore/sbom-action@v0.24.4
         with:
           image: ${{ secrets.DOCKERHUB_USERNAME }}/makhanax:prod
           artifact-name: makhanax-production-sbom.spdx.json
