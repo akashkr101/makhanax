@@ -42,7 +42,7 @@
     "@angular/compiler-cli": "^22.2.1",
     "@firebase/rules-unit-testing": "^5.0.2",
     "c8": "^12.0.0",
-    "prettier": "^3.8.1",
+    "prettier": "^3.10.3",
     "tsx": "^4.21.0",
     "typescript": "~6.0.2"
   }
