@@ -74,13 +74,18 @@ ng test
 
 ## Running end-to-end tests
 
-For end-to-end (e2e) testing, run:
+Run the Playwright browser smoke suite locally:
 
 ```bash
-ng e2e
+npx playwright install chromium
+npm run test:e2e
 ```
 
-Angular CLI does not come with an end-to-end testing framework by default. You can choose one that suits your needs.
+Set `PLAYWRIGHT_BASE_URL` to test an already deployed environment:
+
+```bash
+PLAYWRIGHT_BASE_URL=https://makhanax-dev.web.app npm run test:e2e
+```
 
 ## Additional Resources
 

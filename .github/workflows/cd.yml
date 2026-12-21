@@ -58,6 +58,34 @@ jobs:
           run-id: ${{ github.event.workflow_run.id }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Find previous successful web deployment
+        id: previous-deployment
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TARGET_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          CURRENT_SHA: ${{ github.event.workflow_run.head_sha }}
+          CURRENT_RUN_ID: ${{ github.event.workflow_run.id }}
+        run: |
+          RUN_ROWS="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs?branch=$TARGET_BRANCH&event=push&status=success&per_page=20" \
+            --jq '.workflow_runs[] | [.id, .head_sha] | @tsv')"
+          while IFS=$'\t' read -r RUN_ID HEAD_SHA; do
+            if [ -n "$RUN_ID" ] && [ "$RUN_ID" != "$CURRENT_RUN_ID" ] && [ "$HEAD_SHA" != "$CURRENT_SHA" ]; then
+              echo "run-id=$RUN_ID" >> "$GITHUB_OUTPUT"
+              echo "head-sha=$HEAD_SHA" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          done <<< "$RUN_ROWS"
+          echo 'No previous successful deployment was found.'
+
+      - name: Download previous web artifact
+        if: steps.previous-deployment.outputs.run-id != ''
+        uses: actions/download-artifact@v4
+        with:
+          name: web-${{ github.event.workflow_run.head_branch }}-${{ steps.previous-deployment.outputs.head-sha }}
+          path: previous-web
+          run-id: ${{ steps.previous-deployment.outputs.run-id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
       - name: Authenticate Firebase deployment
         uses: google-github-actions/auth@v2
         with:
@@ -90,3 +118,30 @@ jobs:
 
       - name: Deploy validated frontend
         run: npx --yes firebase-tools@15.33.0 deploy --only hosting --project "$FIREBASE_PROJECT_ID" --non-interactive
+
+      - name: Install Playwright Chromium
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+
+      - name: Run post-deployment smoke tests
+        env:
+          PLAYWRIGHT_BASE_URL: https://makhanax-${{ github.event.workflow_run.head_branch }}.web.app
+        run: npm run test:e2e:ci
+
+      - name: Roll back hosting to previous deployment
+        if: failure() && steps.previous-deployment.outputs.run-id != ''
+        env:
+          PREVIOUS_RUN_ID: ${{ steps.previous-deployment.outputs.run-id }}
+        run: |
+          node --input-type=module <<'NODE'
+          import { writeFileSync } from 'node:fs';
+          writeFileSync('rollback-firebase.json', JSON.stringify({
+            hosting: {
+              public: 'previous-web',
+              ignore: ['firebase.json', '**/.*', '**/node_modules/**'],
+              rewrites: [{ source: '**', destination: '/index.html' }]
+            }
+          }));
+          NODE
+          npx --yes firebase-tools@15.33.0 deploy --only hosting --config rollback-firebase.json --project "$FIREBASE_PROJECT_ID" --non-interactive

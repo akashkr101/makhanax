@@ -82,6 +82,10 @@ jobs:
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
           SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          GITHUB_PR_KEY: ${{ github.event.pull_request.number }}
+          GITHUB_PR_BRANCH: ${{ github.head_ref }}
+          GITHUB_PR_BASE: ${{ github.base_ref }}
         run: |
           $ErrorActionPreference = 'Stop'
           $scannerVersion = '7.2.0.5079'
@@ -95,7 +99,18 @@ jobs:
           if (-not (Test-Path $scannerPath)) {
             throw 'SonarScanner executable was not found after extraction.'
           }
-          & $scannerPath '-Dsonar.qualitygate.wait=true'
+          $scannerArguments = @('-Dsonar.qualitygate.wait=true')
+          if ($env:GITHUB_EVENT_NAME -eq 'pull_request') {
+            if ([string]::IsNullOrWhiteSpace($env:GITHUB_PR_KEY) -or
+                [string]::IsNullOrWhiteSpace($env:GITHUB_PR_BRANCH) -or
+                [string]::IsNullOrWhiteSpace($env:GITHUB_PR_BASE)) {
+              throw 'Pull request Sonar properties are incomplete.'
+            }
+            $scannerArguments += "-Dsonar.pullrequest.key=$env:GITHUB_PR_KEY"
+            $scannerArguments += "-Dsonar.pullrequest.branch=$env:GITHUB_PR_BRANCH"
+            $scannerArguments += "-Dsonar.pullrequest.base=$env:GITHUB_PR_BASE"
+          }
+          & $scannerPath @scannerArguments
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Report failed quality gate conditions
