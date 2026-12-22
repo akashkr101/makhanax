@@ -99,8 +99,9 @@ Firestore rule access and evaluation limits; quantities are unaffected.
 Confirmation emails use the existing EmailJS configuration from the admin portal.
 
 CD deploys Firestore rules before the validated frontend and does not enable
-billing or deploy Cloud Functions. The deployment account needs Firebase Rules
-Admin and Hosting deployment access. The optional Cloud Functions source remains
+billing or deploy Cloud Functions. Each environment's deployment account needs
+Firebase Rules Admin, Service Usage Consumer, and Hosting deployment access.
+The optional Cloud Functions source remains
 in the repository for emulator regression tests; deploying it separately would
 require Blaze, but it is not used by the Spark application.
 
