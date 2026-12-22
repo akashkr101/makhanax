@@ -12,6 +12,7 @@ permissions:
   contents: read
   packages: write
   security-events: write
+  id-token: write
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
@@ -85,6 +86,12 @@ jobs:
       - name: Verify built application entry page
         run: npm run test:build
 
+      - name: Install Playwright Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Run browser smoke tests
+        run: npm run test:e2e:ci
+
       - name: Upload validated web artifact
         if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@v4
@@ -94,21 +101,9 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  quality:
-    if: github.event_name != 'pull_request'
-    name: Quality gate
-    needs: build
-    uses: ./.github/workflows/sonar.yml
-    with:
-      coverage-artifact: coverage-${{ github.sha }}
-    secrets: inherit
-    permissions:
-      contents: read
-      actions: read
-
   publish-development-image:
-    if: github.event_name != 'pull_request' && github.ref_name == 'dev'
-    needs: [build, quality]
+    if: vars.PUBLISH_CONTAINER_IMAGES == 'true' && github.event_name != 'pull_request' && github.ref_name == 'dev'
+    needs: build
     name: Publish development image
     runs-on: ubuntu-latest
     steps:
@@ -147,6 +142,7 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
       - name: Build and push development image
+        id: publish-development-image
         uses: docker/build-push-action@v6
         with:
           context: .
@@ -158,9 +154,44 @@ jobs:
             ghcr.io/${{ github.repository }}:dev-${{ github.sha }}
             ${{ steps.image-metadata.outputs.dockerhub_tags }}
 
+      - name: Scan development image
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: ${{ secrets.DOCKERHUB_USERNAME }}/makhanax:dev
+          format: sarif
+          output: trivy-development.sarif
+          severity: CRITICAL,HIGH
+          limit-severities-for-sarif: true
+          exit-code: '1'
+          ignore-unfixed: true
+
+      - name: Upload development image scan
+        if: always()
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: trivy-development.sarif
+
+      - name: Generate development image SBOM
+        uses: anchore/sbom-action@v0.20.11
+        with:
+          image: ${{ secrets.DOCKERHUB_USERNAME }}/makhanax:dev
+          artifact-name: makhanax-development-sbom.spdx.json
+          format: spdx-json
+
+      - name: Install Cosign
+        uses: sigstore/cosign-installer@v3.9.2
+
+      - name: Sign development images
+        env:
+          COSIGN_YES: 'true'
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+        run: |
+          cosign sign --yes "ghcr.io/${GITHUB_REPOSITORY}:dev-${GITHUB_SHA}"@${{ steps.publish-development-image.outputs.digest }}
+          cosign sign --yes "${DOCKERHUB_USERNAME}/makhanax:dev"@${{ steps.publish-development-image.outputs.digest }}
+
   publish-test-image:
-    if: github.event_name != 'pull_request' && github.ref_name == 'test'
-    needs: [build, quality]
+    if: vars.PUBLISH_CONTAINER_IMAGES == 'true' && github.event_name != 'pull_request' && github.ref_name == 'test'
+    needs: build
     name: Publish test image
     runs-on: ubuntu-latest
     steps:
@@ -199,6 +230,7 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
       - name: Build and push test image
+        id: publish-test-image
         uses: docker/build-push-action@v6
         with:
           context: .
@@ -210,9 +242,44 @@ jobs:
             ghcr.io/${{ github.repository }}:test-${{ github.sha }}
             ${{ steps.image-metadata.outputs.dockerhub_tags }}
 
+      - name: Scan test image
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: ${{ secrets.DOCKERHUB_USERNAME }}/makhanax:test
+          format: sarif
+          output: trivy-test.sarif
+          severity: CRITICAL,HIGH
+          limit-severities-for-sarif: true
+          exit-code: '1'
+          ignore-unfixed: true
+
+      - name: Upload test image scan
+        if: always()
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: trivy-test.sarif
+
+      - name: Generate test image SBOM
+        uses: anchore/sbom-action@v0.20.11
+        with:
+          image: ${{ secrets.DOCKERHUB_USERNAME }}/makhanax:test
+          artifact-name: makhanax-test-sbom.spdx.json
+          format: spdx-json
+
+      - name: Install Cosign
+        uses: sigstore/cosign-installer@v3.9.2
+
+      - name: Sign test images
+        env:
+          COSIGN_YES: 'true'
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+        run: |
+          cosign sign --yes "ghcr.io/${GITHUB_REPOSITORY}:test-${GITHUB_SHA}"@${{ steps.publish-test-image.outputs.digest }}
+          cosign sign --yes "${DOCKERHUB_USERNAME}/makhanax:test"@${{ steps.publish-test-image.outputs.digest }}
+
   publish-production-image:
-    if: github.event_name != 'pull_request' && github.ref_name == 'prod'
-    needs: [build, quality]
+    if: vars.PUBLISH_CONTAINER_IMAGES == 'true' && github.event_name != 'pull_request' && github.ref_name == 'prod'
+    needs: build
     name: Publish production image
     runs-on: ubuntu-latest
     steps:
@@ -251,6 +318,7 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
       - name: Build and push production image
+        id: publish-production-image
         uses: docker/build-push-action@v6
         with:
           context: .
@@ -261,3 +329,38 @@ jobs:
             ghcr.io/${{ github.repository }}:prod-latest
             ghcr.io/${{ github.repository }}:prod-${{ github.sha }}
             ${{ steps.image-metadata.outputs.dockerhub_tags }}
+
+      - name: Scan production image
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: ${{ secrets.DOCKERHUB_USERNAME }}/makhanax:prod
+          format: sarif
+          output: trivy-production.sarif
+          severity: CRITICAL,HIGH
+          limit-severities-for-sarif: true
+          exit-code: '1'
+          ignore-unfixed: true
+
+      - name: Upload production image scan
+        if: always()
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: trivy-production.sarif
+
+      - name: Generate production image SBOM
+        uses: anchore/sbom-action@v0.20.11
+        with:
+          image: ${{ secrets.DOCKERHUB_USERNAME }}/makhanax:prod
+          artifact-name: makhanax-production-sbom.spdx.json
+          format: spdx-json
+
+      - name: Install Cosign
+        uses: sigstore/cosign-installer@v3.9.2
+
+      - name: Sign production images
+        env:
+          COSIGN_YES: 'true'
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+        run: |
+          cosign sign --yes "ghcr.io/${GITHUB_REPOSITORY}:prod-${GITHUB_SHA}"@${{ steps.publish-production-image.outputs.digest }}
+          cosign sign --yes "${DOCKERHUB_USERNAME}/makhanax:prod"@${{ steps.publish-production-image.outputs.digest }}

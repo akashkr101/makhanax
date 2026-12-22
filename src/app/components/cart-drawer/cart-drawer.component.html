@@ -13,7 +13,8 @@
           <img [src]="item.product.image" [alt]="item.product.name">
           <div class="cart-item-copy">
             <div class="cart-item-topline"><div><h3>{{ item.product.name }}</h3><p>{{ item.product.category === 'normal' ? 'Classic roasted' : 'Roasted masala' }} · {{ item.product.size }}</p></div><strong class="cart-money">{{ formatPrice(item.product.price * item.quantity) }}</strong></div>
-            @if ((item.product.stock ?? 0) <= item.quantity) { <p class="stock-limit">Only {{ item.product.stock ?? 0 }} in stock</p> }
+            @if ((item.product.stock ?? 0) === 0) { <p class="stock-limit" role="alert">Out of stock. Remove this item to continue.</p> }
+            @else if ((item.product.stock ?? 0) <= item.quantity) { <p class="stock-limit">Only {{ item.product.stock ?? 0 }} in stock</p> }
             <div class="cart-item-actions"><div class="quantity"><button type="button" (click)="changeQuantity.emit({ id: item.product.id, quantity: item.quantity - 1 })" aria-label="Decrease quantity">−</button><span>{{ item.quantity }}</span><button type="button" [disabled]="item.quantity >= (item.product.stock ?? 0)" (click)="changeQuantity.emit({ id: item.product.id, quantity: item.quantity + 1 })" aria-label="Increase quantity">+</button></div><button class="remove" type="button" aria-label="Remove {{ item.product.name }}" (click)="remove.emit(item.product.id)"><span aria-hidden="true"></span></button></div>
           </div>
         </article>
@@ -35,7 +36,8 @@
       @if (appliedCoupon()) { <div class="coupon-discount-row"><span>Coupon discount</span><strong class="cart-money">−{{ formatPrice(discount()) }}</strong></div> }
       <div class="cart-total-row"><span>Estimated total</span><strong class="cart-money">{{ formatPrice(total()) }}</strong></div>
       <small>Taxes and shipping are calculated at checkout.</small>
-      <button class="checkout-button" type="button" (click)="checkout.emit()"><span class="checkout-icon">→</span><span class="checkout-label">Proceed to checkout</span><strong class="cart-money">{{ formatPrice(total()) }}</strong><span class="checkout-arrow">↗</span></button>
+      @if (stockError()) { <p class="stock-limit" role="alert">{{ stockError() }}</p> }
+      <button class="checkout-button" type="button" [disabled]="!!stockError()" (click)="checkout.emit()"><span class="checkout-icon">→</span><span class="checkout-label">Proceed to checkout</span><strong class="cart-money">{{ formatPrice(total()) }}</strong><span class="checkout-arrow">↗</span></button>
     </div>
   }
 </aside>

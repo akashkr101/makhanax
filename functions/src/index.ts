@@ -43,11 +43,86 @@ export const createOrder = onCall({ region: 'asia-south1', maxInstances: 10 }, a
       paymentMethod: checkout.paymentMethod,
       placedAt: new Date().toISOString(),
       status: 'New',
-      stockAdjusted: false,
+      stockAdjusted: true,
       confirmationEmailSent: false
     };
+    for (const item of priced.items) {
+      const product = catalog.find((candidate) => candidate.id === item.productId)!;
+      transaction.update(firestore.doc(`products/${item.productId}`), { stock: product.stock - item.quantity });
+    }
     transaction.create(orderRef, order);
     return { ...order, id: orderRef.id };
+  });
+});
+
+const orderStatuses = ['New', 'Confirmed', 'Shipped', 'Delivered', 'Cancelled'] as const;
+type OrderStatus = typeof orderStatuses[number];
+
+export const updateOrderStatus = onCall({ region: 'asia-south1', maxInstances: 10 }, async (request) => {
+  if (!request.auth) throw new HttpsError('unauthenticated', 'Sign in before updating an order.');
+  const { orderId, status } = request.data ?? {};
+  if (typeof orderId !== 'string' || !orderId || orderId.includes('/') ||
+      !orderStatuses.includes(status)) {
+    throw new HttpsError('invalid-argument', 'Invalid order or status.');
+  }
+  const firestore = getFirestore();
+  return firestore.runTransaction(async (transaction) => {
+    const admin = await transaction.get(firestore.doc(`customers/${request.auth!.uid}`));
+    if (admin.data()?.['role'] !== 'ADMIN') throw new HttpsError('permission-denied', 'Admin access is required.');
+    const orderRef = firestore.doc(`orders/${orderId}`);
+    const snapshot = await transaction.get(orderRef);
+    if (!snapshot.exists) throw new HttpsError('not-found', 'Order not found.');
+    const order = snapshot.data()!;
+    const currentStatus = order['status'] as OrderStatus;
+    if (currentStatus === status) return { stockAdjusted: order['stockAdjusted'] === true };
+    if (!orderStatuses.includes(currentStatus) || currentStatus === 'Delivered' || currentStatus === 'Cancelled' ||
+        orderStatuses.indexOf(status) <= orderStatuses.indexOf(currentStatus)) {
+      throw new HttpsError('failed-precondition', 'This order status transition is not allowed.');
+    }
+    const stockAdjusted = order['stockAdjusted'] === true;
+    const reserveLegacyOrder = !stockAdjusted && status !== 'Cancelled';
+    const restoreStock = stockAdjusted && status === 'Cancelled';
+    const changes: { status: OrderStatus; stockAdjusted: boolean; items?: unknown[] } = {
+      status, stockAdjusted: status !== 'Cancelled'
+    };
+    if (reserveLegacyOrder || restoreStock) {
+      const quantities = new Map<string, number>();
+      const items = order['items'];
+      if (!Array.isArray(items) || !items.length) throw new HttpsError('failed-precondition', 'Order has no stock items.');
+      const resolvedItems = [];
+      for (const item of items) {
+        if (!item || !Number.isSafeInteger(item.quantity) || item.quantity < 1) {
+          throw new HttpsError('failed-precondition', 'Order contains an invalid stock item.');
+        }
+        let productId: unknown = item.productId;
+        if (!productId && typeof item.name === 'string' && typeof item.size === 'string') {
+          const matches = await transaction.get(firestore.collection('products').where('name', '==', item.name));
+          const candidates = matches.docs.filter((product) => product.data()['size'] === item.size);
+          if (candidates.length !== 1) throw new HttpsError('failed-precondition', 'A legacy order product is missing or ambiguous.');
+          productId = candidates[0].id;
+        }
+        if (typeof productId !== 'string' || !productId || productId.includes('/')) {
+          throw new HttpsError('failed-precondition', 'Order contains an invalid product ID.');
+        }
+        const quantity = (quantities.get(productId) ?? 0) + item.quantity;
+        if (!Number.isSafeInteger(quantity)) throw new HttpsError('failed-precondition', 'Order quantity is too large.');
+        quantities.set(productId, quantity);
+        resolvedItems.push({ ...item, productId });
+      }
+      const products = await transaction.getAll(...[...quantities.keys()].map((id) => firestore.doc(`products/${id}`)));
+      for (const product of products) {
+        const stock: unknown = product.data()?.['stock'];
+        const quantity = quantities.get(product.id)!;
+        if (!product.exists || typeof stock !== 'number' || !Number.isSafeInteger(stock) || stock < 0 ||
+            (reserveLegacyOrder && stock < quantity) || !Number.isSafeInteger(stock + (restoreStock ? quantity : -quantity))) {
+          throw new HttpsError('failed-precondition', `Insufficient or unavailable stock for ${product.id}.`);
+        }
+        transaction.update(product.ref, { stock: stock + (restoreStock ? quantity : -quantity) });
+      }
+      changes.items = resolvedItems;
+    }
+    transaction.update(orderRef, changes);
+    return { stockAdjusted: changes.stockAdjusted };
   });
 });
 

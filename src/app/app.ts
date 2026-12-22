@@ -51,6 +51,7 @@ export class App implements OnInit, OnDestroy {
   protected readonly orderConfirmation = signal(false);
   protected readonly cartItems = this.cartService.items;
   protected readonly cartItemCount = this.cartService.itemCount;
+  protected readonly cartStockError = this.cartService.stockError;
   protected readonly totalCustomers = this.customerDirectoryService.totalCustomers;
   protected readonly headerHidden = signal(false);
   private readonly overlayOpen = computed(() => this.cartOpen() || this.checkoutOpen() || this.loginOpen() || this.profileOpen());
@@ -228,8 +229,10 @@ export class App implements OnInit, OnDestroy {
   }
 
   protected addToCart(product: Product): void {
-    this.cartService.add(product);
-    this.cartNotice.set(`${product.name} (${product.size}) added to cart.`);
+    const added = this.cartService.add(product);
+    this.cartNotice.set(added
+      ? `${product.name} (${product.size}) added to cart.`
+      : `${product.name} (${product.size}) is unavailable in the requested quantity.`);
     window.setTimeout(() => this.cartNotice.set(''), 3500);
   }
 
@@ -247,6 +250,7 @@ export class App implements OnInit, OnDestroy {
   }
 
   protected beginCheckout(): void {
+    if (this.cartStockError()) return;
     this.cartOpen.set(false);
     if (environment.demoMode || this.authService.isAuthenticated()) {
       if (environment.demoMode) this.authService.ensureDemoSession();

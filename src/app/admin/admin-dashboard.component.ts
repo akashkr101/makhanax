@@ -335,19 +335,15 @@ export class AdminDashboardComponent implements OnInit, OnDestroy {
       }
       await this.orderHistoryService.updateStatus(orderId, nextStatus);
       const updatedOrder: OrderRecord = { ...order, status: nextStatus };
-      if (nextStatus === 'Confirmed' && !order.stockAdjusted) {
-        try {
-          await this.productService.confirmOrderStock(order.items);
-          await this.orderHistoryService.markStockAdjusted(orderId);
-        } catch (stockError: unknown) {
-          this.orderActionError.set(`Order confirmed, but stock could not be updated. ${this.formatError(stockError)}`);
-          console.error('Updating confirmed order stock failed:', stockError);
-        }
-      }
       if (nextStatus === 'Confirmed') {
+        if (!order.confirmationEmailSent) {
+          const sent = await this.orderEmailService.sendOrderConfirmation(updatedOrder);
+          if (!sent) throw new Error(`Order confirmed, but email failed. ${this.orderEmailService.error()}`);
+          await this.orderHistoryService.markConfirmationEmailSent(orderId);
+        }
         this.orderActionNotice.set(order.confirmationEmailSent
           ? `Order confirmed. Confirmation email was already sent to ${order.customerName || 'the customer'}.`
-          : `Order confirmed. Confirmation email is queued for ${order.customerName || 'the customer'}.`);
+          : `Order confirmed and email has been sent to ${order.customerName || 'the customer'}.`);
       } else {
         const sent = await this.orderEmailService.sendOrderStatusUpdate(updatedOrder);
         if (!sent) throw new Error(this.orderEmailService.error() || 'Email provider rejected the status update.');
@@ -399,6 +395,7 @@ export class AdminDashboardComponent implements OnInit, OnDestroy {
 
   protected editProduct(product: Product): void {
     this.editingProductId.set(product.id);
+    this.editingProductStock = product.stock ?? 0;
     this.productForm = { ...product, stock: product.stock ?? 0 };
     this.productFormError.set('');
   }
@@ -408,6 +405,8 @@ export class AdminDashboardComponent implements OnInit, OnDestroy {
     this.productForm = emptyProductForm();
     this.productFormError.set('');
   }
+
+  private editingProductStock = 0;
 
   protected async saveProduct(event: Event): Promise<void> {
     event.preventDefault();
@@ -420,13 +419,13 @@ export class AdminDashboardComponent implements OnInit, OnDestroy {
     try {
       const id = this.editingProductId();
       if (id) {
-        await this.productService.updateProduct(id, this.productForm);
+        await this.productService.updateProduct(id, this.productForm, this.editingProductStock);
       } else {
         await this.productService.addProduct(this.productForm);
       }
       this.newProduct();
     } catch (error: unknown) {
-      this.productFormError.set('Could not save this product. Check Firestore setup and rules.');
+      this.productFormError.set(error instanceof Error ? error.message : 'Could not save this product. Check Firestore setup and rules.');
       console.error('Saving product failed:', error);
     } finally {
       this.savingProduct.set(false);
@@ -444,10 +443,15 @@ export class AdminDashboardComponent implements OnInit, OnDestroy {
 
   protected async updateStock(product: Product, stockValue: string): Promise<void> {
     const stock = Number(stockValue);
-    if (Number.isNaN(stock) || stock < 0) return;
+    if (!Number.isSafeInteger(stock) || stock < 0) {
+      this.productFormError.set('Stock must be a whole number greater than or equal to zero.');
+      return;
+    }
     try {
       await this.productService.setStock(product.id, stock);
+      this.productFormError.set('');
     } catch (error: unknown) {
+      this.productFormError.set('Could not update stock. Please try again.');
       console.error('Updating stock failed:', error);
     }
   }
