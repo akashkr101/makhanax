@@ -103,7 +103,15 @@ jobs:
           credentials_json: ${{ secrets[github.event.workflow_run.head_branch == 'dev' && 'FIREBASE_SERVICE_ACCOUNT_DEVELOPMENT' || github.event.workflow_run.head_branch == 'test' && 'FIREBASE_SERVICE_ACCOUNT_TEST' || 'FIREBASE_SERVICE_ACCOUNT_PRODUCTION'] }}
 
       - name: Deploy Firestore security rules
-        run: npx --yes firebase-tools@15.33.0 deploy --only firestore:rules --project "$FIREBASE_PROJECT_ID" --non-interactive
+        run: |
+          node --input-type=module <<'NODE'
+          import { readFileSync } from 'node:fs';
+          const credentials = JSON.parse(readFileSync(process.env.GOOGLE_APPLICATION_CREDENTIALS, 'utf8'));
+          if (!credentials.client_email) throw new Error('Deployment credentials must identify a service account.');
+          console.log(`Deployment account: ${credentials.client_email}`);
+          console.log(`Target Firebase project: ${process.env.FIREBASE_PROJECT_ID}`);
+          NODE
+          npx --yes firebase-tools@15.33.0 deploy --only firestore:rules --project "$FIREBASE_PROJECT_ID" --non-interactive
 
       - name: Deploy validated frontend
         id: deploy-frontend
