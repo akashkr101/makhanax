@@ -31,6 +31,9 @@ export function validateOrderItems(
   if (!items || items.length === 0) {
     return { valid: false, subtotal: 0, messages: ['Cart is empty.'], itemTotals: [] };
   }
+  if (new Set(items.map((item) => item.productId ?? `${item.name}:${item.size}`)).size > 8) {
+    return { valid: false, subtotal: 0, messages: ['Orders support up to 8 distinct products. Remove a product to continue.'], itemTotals: [] };
+  }
 
   for (const item of items) {
     if (!item || !Number.isSafeInteger(item.quantity) || item.quantity <= 0) {

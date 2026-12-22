@@ -25,7 +25,6 @@ jobs:
       url: https://makhanax-${{ github.event.workflow_run.head_branch }}.web.app
     env:
       FIREBASE_PROJECT_ID: makhanax-${{ github.event.workflow_run.head_branch }}
-      FUNCTIONS_DISCOVERY_TIMEOUT: 60
     steps:
       - name: Reject superseded commits
         env:
@@ -49,7 +48,6 @@ jobs:
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: functions/package-lock.json
 
       - name: Download validated web artifact
         uses: actions/download-artifact@v4
@@ -104,53 +102,8 @@ jobs:
         with:
           credentials_json: ${{ secrets[github.event.workflow_run.head_branch == 'dev' && 'FIREBASE_SERVICE_ACCOUNT_DEVELOPMENT' || github.event.workflow_run.head_branch == 'test' && 'FIREBASE_SERVICE_ACCOUNT_TEST' || 'FIREBASE_SERVICE_ACCOUNT_PRODUCTION'] }}
 
-      - name: Install and build Cloud Functions
-        run: |
-          npm ci --prefix functions
-          npm run build --prefix functions
-
-      - name: Check deployment prerequisites
-        run: |
-          node --input-type=module <<'NODE'
-          import { readFileSync } from 'node:fs';
-          import { createRequire } from 'node:module';
-          import { resolve } from 'node:path';
-          const credentials = JSON.parse(readFileSync(process.env.GOOGLE_APPLICATION_CREDENTIALS, 'utf8'));
-          if (!credentials.client_email) throw new Error('Deployment credentials must identify a service account.');
-          console.log(`Deployment account: ${credentials.client_email}`);
-          console.log(`Target Firebase project: ${process.env.FIREBASE_PROJECT_ID}`);
-          const require = createRequire(resolve('functions', 'package.json'));
-          const { applicationDefault } = require('firebase-admin/app');
-          const { access_token } = await applicationDefault().getAccessToken();
-          const response = await fetch(`https://cloudbilling.googleapis.com/v1/projects/${process.env.FIREBASE_PROJECT_ID}/billingInfo`, {
-            headers: { Authorization: `Bearer ${access_token}` }
-          });
-          const billing = await response.json();
-          if (!response.ok) throw new Error(`Could not check project billing: ${billing.error?.message ?? response.status}`);
-          if (!billing.billingEnabled) {
-            throw new Error('Cloud Functions requires Firebase Blaze billing. No deployment changes were made. Enable billing only when approved, then rerun CD.');
-          }
-          NODE
-
-      - name: Configure email parameters
-        env:
-          SMTP_HOST: ${{ vars.SMTP_HOST }}
-          SMTP_PORT: ${{ vars.SMTP_PORT || '587' }}
-          SMTP_USER: ${{ vars.SMTP_USER }}
-          SMTP_FROM: ${{ vars.SMTP_FROM }}
-        run: |
-          node --input-type=module <<'NODE'
-          import { writeFileSync } from 'node:fs';
-          const fields = ['SMTP_HOST', 'SMTP_PORT', 'SMTP_USER', 'SMTP_FROM'];
-          for (const field of fields) {
-            if (!process.env[field]) throw new Error(`Missing environment variable: ${field}`);
-          }
-          const contents = fields.map(field => `${field}=${JSON.stringify(process.env[field])}`).join('\n');
-          writeFileSync(`functions/.env.${process.env.FIREBASE_PROJECT_ID}`, contents);
-          NODE
-
-      - name: Deploy backend and security rules
-        run: npx --yes firebase-tools@15.33.0 deploy --only functions,firestore:rules --project "$FIREBASE_PROJECT_ID" --non-interactive
+      - name: Deploy Firestore security rules
+        run: npx --yes firebase-tools@15.33.0 deploy --only firestore:rules --project "$FIREBASE_PROJECT_ID" --non-interactive
 
       - name: Deploy validated frontend
         id: deploy-frontend

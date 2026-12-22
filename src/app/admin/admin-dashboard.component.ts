@@ -336,9 +336,14 @@ export class AdminDashboardComponent implements OnInit, OnDestroy {
       await this.orderHistoryService.updateStatus(orderId, nextStatus);
       const updatedOrder: OrderRecord = { ...order, status: nextStatus };
       if (nextStatus === 'Confirmed') {
+        if (!order.confirmationEmailSent) {
+          const sent = await this.orderEmailService.sendOrderConfirmation(updatedOrder);
+          if (!sent) throw new Error(`Order confirmed, but email failed. ${this.orderEmailService.error()}`);
+          await this.orderHistoryService.markConfirmationEmailSent(orderId);
+        }
         this.orderActionNotice.set(order.confirmationEmailSent
           ? `Order confirmed. Confirmation email was already sent to ${order.customerName || 'the customer'}.`
-          : `Order confirmed. Confirmation email is queued for ${order.customerName || 'the customer'}.`);
+          : `Order confirmed and email has been sent to ${order.customerName || 'the customer'}.`);
       } else {
         const sent = await this.orderEmailService.sendOrderStatusUpdate(updatedOrder);
         if (!sent) throw new Error(this.orderEmailService.error() || 'Email provider rejected the status update.');

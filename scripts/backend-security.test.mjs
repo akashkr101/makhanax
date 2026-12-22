@@ -56,6 +56,7 @@ await test('Backend and frontend enforce authentication, trusted pricing, and re
         size: '250g',
         price: 200,
         stock: 10,
+        category: 'normal', image: '', tone: 'cream', description: 'Test product',
       });
     });
     await assert.rejects(
@@ -278,7 +279,7 @@ await test('Backend and frontend enforce authentication, trusted pricing, and re
     await assert.rejects(() => statusHandler.run({
       auth: { uid: 'other-user', token: {} }, data: { orderId: 'legacy-order', status: 'Delivered' },
     }), (error) => error.code === 'permission-denied');
-    await assertFails(updateDoc(doc(customerDb, 'orders', 'legacy-order'), { status: 'Delivered' }));
+    await assertFails(updateDoc(doc(otherDb, 'orders', 'legacy-order'), { status: 'Delivered' }));
 
     const products = new ProductService();
     const injector = Injector.create({ providers: [{ provide: ProductService, useValue: products }] });

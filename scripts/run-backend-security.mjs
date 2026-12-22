@@ -9,7 +9,7 @@ try {
     '--clean=false', '--reporter=lcov', '--reporter=text', '--reports-dir=coverage',
     'npx', '--yes', 'firebase-tools@15.33.0', 'emulators:exec',
     '--only', 'auth,firestore,functions', '--project', 'demo-makhanax',
-    'node --import tsx scripts/backend-security.test.mjs',
+    'node --import tsx scripts/backend-security.test.mjs && node --import tsx scripts/firestore-orders.test.mjs',
   ], { stdio: 'inherit' });
   if (result.error) throw result.error;
   process.exitCode = result.status ?? 1;
