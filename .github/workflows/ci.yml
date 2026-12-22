@@ -102,7 +102,7 @@ jobs:
           retention-days: 14
 
   publish-development-image:
-    if: github.event_name != 'pull_request' && github.ref_name == 'dev'
+    if: vars.PUBLISH_CONTAINER_IMAGES == 'true' && github.event_name != 'pull_request' && github.ref_name == 'dev'
     needs: build
     name: Publish development image
     runs-on: ubuntu-latest
@@ -190,7 +190,7 @@ jobs:
           cosign sign --yes "${DOCKERHUB_USERNAME}/makhanax:dev"@${{ steps.publish-development-image.outputs.digest }}
 
   publish-test-image:
-    if: github.event_name != 'pull_request' && github.ref_name == 'test'
+    if: vars.PUBLISH_CONTAINER_IMAGES == 'true' && github.event_name != 'pull_request' && github.ref_name == 'test'
     needs: build
     name: Publish test image
     runs-on: ubuntu-latest
@@ -278,7 +278,7 @@ jobs:
           cosign sign --yes "${DOCKERHUB_USERNAME}/makhanax:test"@${{ steps.publish-test-image.outputs.digest }}
 
   publish-production-image:
-    if: github.event_name != 'pull_request' && github.ref_name == 'prod'
+    if: vars.PUBLISH_CONTAINER_IMAGES == 'true' && github.event_name != 'pull_request' && github.ref_name == 'prod'
     needs: build
     name: Publish production image
     runs-on: ubuntu-latest

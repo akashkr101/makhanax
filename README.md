@@ -47,9 +47,11 @@ docker run --rm -p 8080:8080 makhanax:local
 
 Open `http://localhost:8080` after the container starts.
 
-After a successful GitHub Actions build on `dev`, `test`, or `prod`, the same
-image is pushed automatically to Docker Hub. Configure the repository secrets
-`DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` first.
+Deployment defaults to Firebase only. To also publish container images after
+a successful build on `dev`, `test`, or `prod`, set the repository Actions
+variable `PUBLISH_CONTAINER_IMAGES` to `true` and configure the repository
+secrets `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN`. Container publishing keeps
+its image scans, SBOMs, and signing checks when enabled.
 
 Each branch has a stable tag and an immutable build tag:
 
