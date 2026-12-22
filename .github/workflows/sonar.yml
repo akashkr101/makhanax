@@ -1,27 +1,22 @@
 name: SonarQube
 
 on:
-  workflow_call:
-    inputs:
-      coverage-artifact:
-        type: string
-        required: false
-        default: ''
-    secrets:
-      SONAR_TOKEN:
-        required: true
-      SONAR_HOST_URL:
-        required: true
+  push:
+    branches: [dev, test, prod]
   workflow_dispatch:
 
 permissions:
   contents: read
-  actions: read
+
+concurrency:
+  group: sonar-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   sonarqube:
     name: SonarQube analysis
     runs-on: [self-hosted, Windows, X64]
+    timeout-minutes: 45
     steps:
       - name: Check out source commit
         uses: actions/checkout@v4
@@ -47,27 +42,17 @@ jobs:
         shell: powershell -ExecutionPolicy Bypass -File {0}
         run: npm ci
 
-      - name: Download combined test coverage
-        if: inputs.coverage-artifact != ''
-        uses: actions/download-artifact@v4
-        with:
-          name: ${{ inputs.coverage-artifact }}
-          path: coverage
-
-      - name: Install backend dependencies for standalone analysis
-        if: inputs.coverage-artifact == ''
+      - name: Install backend dependencies
         shell: powershell -ExecutionPolicy Bypass -File {0}
         run: npm ci --prefix functions
 
-      - name: Set up Java for standalone security tests
-        if: inputs.coverage-artifact == ''
+      - name: Set up Java for security tests
         uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: 21
 
-      - name: Run standalone tests with coverage
-        if: inputs.coverage-artifact == ''
+      - name: Run tests with coverage
         shell: powershell -ExecutionPolicy Bypass -File {0}
         env:
           FUNCTIONS_DISCOVERY_TIMEOUT: 60
@@ -107,13 +92,21 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $baseUrl = $env:SONAR_HOST_URL.TrimEnd('/')
+          if ([string]::IsNullOrWhiteSpace($baseUrl)) {
+            Write-Warning 'SONAR_HOST_URL is empty; cannot retrieve quality gate diagnostics.'
+            exit 0
+          }
           $headers = @{ Authorization = "Bearer $env:SONAR_TOKEN" }
-          $result = Invoke-RestMethod -Uri "$baseUrl/api/qualitygates/project_status?projectKey=makhanax" -Headers $headers -TimeoutSec 30
-          Write-Output "Quality gate status: $($result.projectStatus.status)"
-          $result.projectStatus.conditions |
-            Select-Object status, metricKey, comparator, errorThreshold, actualValue |
-            ConvertTo-Json -Depth 5
-          $issues = Invoke-RestMethod -Uri "$baseUrl/api/issues/search?componentKeys=makhanax&resolved=false&inNewCodePeriod=true&ps=100" -Headers $headers -TimeoutSec 30
-          $issues.issues |
-            Select-Object component, line, rule, severity, type, message |
-            ConvertTo-Json -Depth 5
+          try {
+            $result = Invoke-RestMethod -Uri "$baseUrl/api/qualitygates/project_status?projectKey=makhanax" -Headers $headers -TimeoutSec 30
+            Write-Output "Quality gate status: $($result.projectStatus.status)"
+            $result.projectStatus.conditions |
+              Select-Object status, metricKey, comparator, errorThreshold, actualValue |
+              ConvertTo-Json -Depth 5
+            $issues = Invoke-RestMethod -Uri "$baseUrl/api/issues/search?componentKeys=makhanax&resolved=false&inNewCodePeriod=true&ps=100" -Headers $headers -TimeoutSec 30
+            $issues.issues |
+              Select-Object component, line, rule, severity, type, message |
+              ConvertTo-Json -Depth 5
+          } catch {
+            Write-Warning "Could not retrieve SonarQube diagnostics. Verify SONAR_HOST_URL is reachable from the self-hosted runner and that SonarQube is available. $($_.Exception.Message)"
+          }

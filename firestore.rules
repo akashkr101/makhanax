@@ -22,7 +22,7 @@ service cloud.firestore {
 
     function validProduct() {
       return request.resource.data.keys().hasAll(['name', 'category', 'size', 'price', 'image', 'tone', 'description']) &&
-        request.resource.data.keys().hasOnly(['name', 'category', 'size', 'price', 'image', 'tone', 'description', 'stock', 'averageRating', 'totalReviews', 'reservations', 'updatedAt']) &&
+        request.resource.data.keys().hasOnly(['name', 'category', 'size', 'price', 'image', 'tone', 'description', 'stock', 'averageRating', 'totalReviews', 'reservations', 'updatedAt', 'inventoryOrderId', 'inventoryAction']) &&
         request.resource.data.name is string && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 120 &&
         request.resource.data.category in ['normal', 'ready-to-eat', 'salty', 'tikha'] &&
         request.resource.data.size is string && request.resource.data.size.size() > 0 && request.resource.data.size.size() <= 20 &&
@@ -30,7 +30,98 @@ service cloud.firestore {
         request.resource.data.image is string && request.resource.data.image.size() <= 2048 &&
         request.resource.data.tone is string && request.resource.data.tone.size() <= 30 &&
         request.resource.data.description is string && request.resource.data.description.size() <= 1000 &&
-        (!('stock' in request.resource.data) || (request.resource.data.stock is number && request.resource.data.stock >= 0));
+        (!('stock' in request.resource.data) || (request.resource.data.stock is int && request.resource.data.stock >= 0));
+    }
+
+    // A checkout has at most eight distinct products to stay within rule access limits.
+    function validOrderLine(orderId, index) {
+      let order = request.resource.data;
+      return index >= order.items.size() ? order.lineTotals[index] == 0 :
+        (order.items[index].productId == order.productIds[index] && order.items[index].slot == index &&
+         validPresentOrderLine(orderId, order.items[index]));
+    }
+
+    function validPresentOrderLine(orderId, item) {
+      return item.keys().hasOnly(['productId', 'name', 'size', 'quantity', 'price', 'slot']) &&
+        request.resource.data.inventory[item.productId] == item &&
+        getAfter(/databases/$(database)/documents/products/$(item.productId)).data.inventoryOrderId == orderId;
+    }
+
+    function validOrder(orderId) {
+      let order = request.resource.data;
+      return isOwner(order.userId) &&
+        order.keys().hasOnly(['userId', 'requestId', 'productIds', 'inventory', 'items', 'totalCents', 'total', 'lineTotals',
+          'customerName', 'customerEmail', 'phoneNumber', 'deliveryAddress', 'paymentMethod', 'placedAt',
+          'status', 'stockAdjusted', 'confirmationEmailSent']) &&
+        order.requestId is string && order.requestId.matches('^[a-zA-Z0-9-]{1,80}$') &&
+        orderId == request.auth.uid + '-' + order.requestId &&
+        order.customerName is string && order.customerName.size() > 0 && order.customerName.size() <= 120 &&
+        order.customerEmail is string && order.customerEmail.size() <= 320 &&
+        order.customerEmail.matches('^[^ @]+@[^ @]+[.][^ @]+$') &&
+        order.phoneNumber is string && order.phoneNumber.size() > 0 && order.phoneNumber.size() <= 30 &&
+        order.deliveryAddress is string && order.deliveryAddress.size() > 0 && order.deliveryAddress.size() <= 1000 &&
+        order.placedAt is string && order.placedAt.size() > 0 && order.placedAt.size() <= 40 &&
+        order.paymentMethod == 'cod' && order.status == 'New' &&
+        order.stockAdjusted == true && order.confirmationEmailSent == false &&
+        order.items is list && order.items.size() > 0 && order.items.size() <= 8 &&
+        order.productIds is list && order.productIds.size() == order.items.size() &&
+        order.productIds.toSet().size() == order.productIds.size() &&
+        order.inventory is map && order.inventory.keys().toSet() == order.productIds.toSet() &&
+        order.lineTotals is list && order.lineTotals.size() == 8 &&
+        order.totalCents is int && order.totalCents > 0 && order.total is number &&
+        order.total == order.totalCents / 100 &&
+        order.totalCents == order.lineTotals[0] + order.lineTotals[1] + order.lineTotals[2] + order.lineTotals[3] +
+          order.lineTotals[4] + order.lineTotals[5] + order.lineTotals[6] + order.lineTotals[7] &&
+        validOrderLine(orderId, 0) && validOrderLine(orderId, 1) &&
+        validOrderLine(orderId, 2) && validOrderLine(orderId, 3) &&
+        validOrderLine(orderId, 4) && validOrderLine(orderId, 5) &&
+        validOrderLine(orderId, 6) && validOrderLine(orderId, 7);
+    }
+
+    function validCheckoutStock(productId) {
+      let after = request.resource.data;
+      let orderId = after.inventoryOrderId;
+      let order = getAfter(/databases/$(database)/documents/orders/$(orderId)).data;
+      let item = order.inventory[productId];
+      return signedIn() &&
+        after.diff(resource.data).affectedKeys().hasOnly(['stock', 'inventoryOrderId', 'inventoryAction']) &&
+        !exists(/databases/$(database)/documents/orders/$(orderId)) &&
+        order.userId == request.auth.uid &&
+        item.quantity is int && item.quantity > 0 && item.quantity <= 50000 && resource.data.stock is int &&
+        item.name == resource.data.name && item.size == resource.data.size &&
+        item.price > 0 && item.price == math.round(resource.data.price * 100) / 100 &&
+        item.slot is int && item.slot >= 0 && item.slot < 8 &&
+        order.lineTotals[item.slot] == math.round(item.price * 100) * item.quantity &&
+        after.stock is int && after.stock >= 0 &&
+        after.stock == resource.data.stock - item.quantity;
+    }
+
+    function validStockTransition(orderId, index) {
+      let order = request.resource.data;
+      return index >= order.productIds.size() ||
+        (getAfter(/databases/$(database)/documents/products/$(order.productIds[index])).data.inventoryOrderId == orderId &&
+         getAfter(/databases/$(database)/documents/products/$(order.productIds[index])).data.inventoryAction == order.status);
+    }
+
+    function statusRank(status) {
+      return status == 'New' ? 0 : status == 'Confirmed' ? 1 : status == 'Shipped' ? 2 : status == 'Delivered' ? 3 : -1;
+    }
+
+    function validStatusUpdate(orderId) {
+      let before = resource.data;
+      let after = request.resource.data;
+      let adjustment = before.get('stockAdjusted', false) != after.stockAdjusted;
+      return before.status in ['New', 'Confirmed', 'Shipped'] &&
+        (after.status == 'Cancelled' || statusRank(after.status) > statusRank(before.status)) &&
+        after.stockAdjusted == (after.status != 'Cancelled') &&
+        after.diff(before).affectedKeys().hasOnly(['status', 'stockAdjusted', 'items', 'inventory', 'productIds']) &&
+        (adjustment || after.diff(before).affectedKeys().hasOnly(['status', 'stockAdjusted'])) &&
+        (!adjustment ||
+          (after.productIds is list && after.productIds.size() > 0 && after.productIds.size() <= 8 &&
+           validStockTransition(orderId, 0) && validStockTransition(orderId, 1) &&
+           validStockTransition(orderId, 2) && validStockTransition(orderId, 3) &&
+           validStockTransition(orderId, 4) && validStockTransition(orderId, 5) &&
+           validStockTransition(orderId, 6) && validStockTransition(orderId, 7)));
     }
 
     function validCustomer() {
@@ -68,7 +159,8 @@ service cloud.firestore {
 
     match /products/{productId} {
       allow read: if true;
-      allow create, update: if isAdmin() && validProduct();
+      allow create: if isAdmin() && validProduct();
+      allow update: if validCheckoutStock(productId) || (isAdmin() && validProduct());
       allow delete: if isAdmin();
     }
 
@@ -83,10 +175,14 @@ service cloud.firestore {
     }
 
     match /orders/{orderId} {
-      allow get: if isOwner(resource.data.userId) || isAdmin();
+      allow get: if (signedIn() && orderId.matches(request.auth.uid + '-[a-zA-Z0-9-]{1,80}')) ||
+        isOwner(resource.data.userId) || isAdmin();
       allow list: if isAdmin() || (signedIn() && resource.data.userId == request.auth.uid);
-      allow create: if false;
-      allow update, delete: if isAdmin();
+      allow create: if validOrder(orderId);
+      allow update: if isAdmin() &&
+        (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['confirmationEmailSent', 'confirmationEmailSentAt']) ||
+         validStatusUpdate(orderId));
+      allow delete: if isAdmin();
     }
 
     match /reviews/{reviewId} {

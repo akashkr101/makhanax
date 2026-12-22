@@ -21,6 +21,7 @@ const COUPONS: Coupon[] = [
 })
 export class CartDrawerComponent {
   readonly items = input<CartItem[]>([]);
+  readonly stockError = input('');
   readonly close = output<void>();
   readonly checkout = output<void>();
   readonly remove = output<string>();

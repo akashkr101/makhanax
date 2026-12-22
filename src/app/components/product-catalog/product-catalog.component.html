@@ -1,4 +1,5 @@
 <div class="catalog-toolbar"><div><p class="eyebrow">02 / Pick your crunch</p><h2>Choose your<br><em>makhana.</em></h2><p class="catalog-intro">Two signature flavours. Pick the pack size that fits your snack shelf.</p></div><div class="size-note"><span>Pack sizes</span><strong>250g · 500g · 1 kg · 2 kg</strong></div></div>
+@if (catalogError()) { <p role="alert">{{ catalogError() }}</p> }
 <div class="catalog-carousel-shell">
   <button class="carousel-arrow carousel-arrow-left" type="button" (click)="scrollCarousel(catalogTrack, -1)" aria-label="Previous products">‹</button>
   <div class="catalog-grid catalog-carousel" #catalogTrack>
