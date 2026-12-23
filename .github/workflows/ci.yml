@@ -417,3 +417,9 @@ jobs:
           aws s3 sync dist/makhana-x/browser/ \
             s3://organic-ecommerce-frontend/latest/ \
             --delete
+
+      - name: Invalidate CloudFront cache
+        run: |
+          aws cloudfront create-invalidation \
+            --distribution-id "E40NQJ7TZ8TY9" \
+            --paths "/*"
