@@ -364,3 +364,44 @@ jobs:
         run: |
           cosign sign --yes "ghcr.io/${GITHUB_REPOSITORY}:prod-${GITHUB_SHA}"@${{ steps.publish-production-image.outputs.digest }}
           cosign sign --yes "${DOCKERHUB_USERNAME}/makhanax:prod"@${{ steps.publish-production-image.outputs.digest }}
+
+  # Deploy the validated Angular frontend to S3 only from the dev branch.
+  deploy-frontend-to-s3:
+    name: Deploy Angular UI to AWS S3
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/dev'
+    needs: build
+    runs-on: ubuntu-latest
+    environment: development
+    steps:
+      - name: Download validated Angular artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: web-dev-${{ github.sha }}
+          path: dist/makhana-x/browser
+
+      - name: Configure AWS credentials using GitHub OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::468979786858:role/GitHubActions-S3-Deploy
+          aws-region: ap-south-1
+
+      - name: Save immutable release
+        shell: bash
+        run: |
+          aws s3 sync dist/makhana-x/browser/ \
+            s3://organic-ecommerce-frontend/releases/${GITHUB_SHA}/ \
+            --delete
+
+      - name: Back up current deployment
+        shell: bash
+        run: |
+          aws s3 sync \
+            s3://organic-ecommerce-frontend/latest/ \
+            s3://organic-ecommerce-frontend/backups/${GITHUB_RUN_ID}/
+
+      - name: Deploy latest frontend
+        shell: bash
+        run: |
+          aws s3 sync dist/makhana-x/browser/ \
+            s3://organic-ecommerce-frontend/latest/ \
+            --delete
