@@ -1,5 +1,5 @@
 
-name: Build CI
+name: Build CI Test
 
 on:
   push:
