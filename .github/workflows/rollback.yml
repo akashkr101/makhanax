@@ -1,0 +1,72 @@
+name: Manual Frontend Rollback
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_sha:
+        description: "Enter the GitHub commit SHA of the release to restore"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  rollback:
+    name: Restore Previous Frontend Release
+    runs-on: ubuntu-latest
+    environment: development
+    concurrency:
+      group: aws-frontend-development
+      cancel-in-progress: false
+
+    steps:
+      - name: Validate release SHA
+        env:
+          RELEASE_SHA: ${{ inputs.release_sha }}
+        run: |
+          if [[ ! "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "Invalid release SHA. Enter a 40-character commit SHA."
+            exit 1
+          fi
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::468979786858:role/GitHubActions-S3-Deploy
+          aws-region: ap-south-1
+
+      - name: Verify release exists
+        env:
+          RELEASE_SHA: ${{ inputs.release_sha }}
+        run: |
+          aws s3api head-object \
+            --bucket organic-ecommerce-frontend \
+            --key "releases/${RELEASE_SHA}/index.html"
+
+      - name: Restore previous frontend
+        env:
+          RELEASE_SHA: ${{ inputs.release_sha }}
+        run: |
+          aws s3 sync \
+            "s3://organic-ecommerce-frontend/releases/${RELEASE_SHA}/" \
+            "s3://organic-ecommerce-frontend/latest/" \
+            --delete
+
+      - name: Invalidate CloudFront cache
+        shell: bash
+        run: |
+          set -euo pipefail
+          INVALIDATION_ID="$(aws cloudfront create-invalidation \
+            --distribution-id "E40NQJ7TZ8TY9" \
+            --paths "/*" \
+            --query 'Invalidation.Id' \
+            --output text)"
+          aws cloudfront wait invalidation-completed \
+            --distribution-id "E40NQJ7TZ8TY9" \
+            --id "$INVALIDATION_ID"
+
+      - name: Rollback completed
+        run: |
+          echo "Frontend successfully restored to release: ${{ inputs.release_sha }}"
