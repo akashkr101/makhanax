@@ -16,7 +16,7 @@ permissions:
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   build:
@@ -365,31 +365,33 @@ jobs:
           cosign sign --yes "ghcr.io/${GITHUB_REPOSITORY}:prod-${GITHUB_SHA}"@${{ steps.publish-production-image.outputs.digest }}
           cosign sign --yes "${DOCKERHUB_USERNAME}/makhanax:prod"@${{ steps.publish-production-image.outputs.digest }}
 
-  # Deploy the validated Angular frontend to S3 only from the dev branch.
   deploy-frontend-to-s3:
-    name: Deploy Angular UI to AWS S3
+    name: Deploy Angular UI with Health Check and Rollback
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/dev'
     needs: build
     runs-on: ubuntu-latest
     environment: development
+    concurrency:
+      group: aws-frontend-development
+      cancel-in-progress: false
     steps:
+      - name: Reject superseded commits
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EXPECTED_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          CURRENT_SHA="$(gh api "repos/$GITHUB_REPOSITORY/branches/dev" --jq '.commit.sha')"
+          if [ "$CURRENT_SHA" != "$EXPECTED_SHA" ]; then
+            echo "::error::A newer dev commit exists; refusing to deploy an older build."
+            exit 1
+          fi
+
       - name: Download validated Angular artifact
         uses: actions/download-artifact@v4
         with:
           name: web-dev-${{ github.sha }}
           path: dist/makhana-x/browser
-
-      - name: Debug GitHub OIDC claims
-        uses: actions/github-script@v7
-        with:
-          script: |
-            const token = await core.getIDToken('sts.amazonaws.com');
-            const payload = JSON.parse(
-              Buffer.from(token.split('.')[1], 'base64url').toString()
-            );
-
-            core.info(`OIDC Subject: ${payload.sub}`);
-            core.info(`OIDC Audience: ${payload.aud}`);
 
       - name: Configure AWS credentials using GitHub OIDC
         uses: aws-actions/configure-aws-credentials@v4
@@ -397,29 +399,142 @@ jobs:
           role-to-assume: arn:aws:iam::468979786858:role/GitHubActions-S3-Deploy
           aws-region: ap-south-1
 
-      - name: Save immutable release
+      - name: Save release
         shell: bash
         run: |
+          set -euo pipefail
           aws s3 sync dist/makhana-x/browser/ \
             s3://organic-ecommerce-frontend/releases/${GITHUB_SHA}/ \
             --delete
 
       - name: Back up current deployment
+        id: backup
         shell: bash
         run: |
-          aws s3 sync \
-            s3://organic-ecommerce-frontend/latest/ \
-            s3://organic-ecommerce-frontend/backups/${GITHUB_RUN_ID}/
+          set -euo pipefail
+          EXISTING_FILES="$(aws s3api list-objects-v2 \
+            --bucket organic-ecommerce-frontend \
+            --prefix latest/ \
+            --max-keys 1 \
+            --query 'KeyCount' \
+            --output text)"
+          if [ "$EXISTING_FILES" -gt 0 ]; then
+            aws s3 sync \
+              s3://organic-ecommerce-frontend/latest/ \
+              "s3://organic-ecommerce-frontend/backups/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}/" \
+              --delete
+            echo "previous_deployment_exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "previous_deployment_exists=false" >> "$GITHUB_OUTPUT"
+            echo "No previous deployment is available for rollback."
+          fi
 
       - name: Deploy latest frontend
+        id: deploy
         shell: bash
         run: |
+          set -euo pipefail
           aws s3 sync dist/makhana-x/browser/ \
             s3://organic-ecommerce-frontend/latest/ \
             --delete
 
       - name: Invalidate CloudFront cache
+        shell: bash
         run: |
-          aws cloudfront create-invalidation \
+          set -euo pipefail
+          INVALIDATION_ID="$(aws cloudfront create-invalidation \
             --distribution-id "E40NQJ7TZ8TY9" \
-            --paths "/*"
+            --paths "/*" \
+            --query 'Invalidation.Id' \
+            --output text)"
+          aws cloudfront wait invalidation-completed \
+            --distribution-id "E40NQJ7TZ8TY9" \
+            --id "$INVALIDATION_ID"
+
+      - name: Verify frontend health
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 <<'PY'
+          import hashlib
+          import time
+          from html.parser import HTMLParser
+          from pathlib import Path
+          from urllib.parse import unquote, urljoin, urlsplit
+          from urllib.request import Request, urlopen
+
+          base_url = "https://djzflh2gz3w8u.cloudfront.net/"
+          build_dir = Path("dist/makhana-x/browser").resolve()
+          expected = hashlib.sha256((build_dir / "index.html").read_bytes()).digest()
+
+          class AssetParser(HTMLParser):
+              def __init__(self):
+                  super().__init__()
+                  self.assets = []
+
+              def handle_starttag(self, tag, attrs):
+                  attrs = dict(attrs)
+                  if tag == "script" and attrs.get("src"):
+                      self.assets.append((attrs["src"], "javascript"))
+                  if tag == "link" and "stylesheet" in attrs.get("rel", "").lower().split() and attrs.get("href"):
+                      self.assets.append((attrs["href"], "css"))
+
+          def fetch(url):
+              request = Request(url, headers={"User-Agent": "GitHub-Actions-Health-Check"})
+              with urlopen(request, timeout=20) as response:
+                  return response.read(), response.headers.get("Content-Type", "").lower()
+
+          def check():
+              html, content_type = fetch(base_url)
+              if "text/html" not in content_type or hashlib.sha256(html).digest() != expected:
+                  raise ValueError("CloudFront did not return the deployed index.html")
+              parser = AssetParser()
+              parser.feed(html.decode("utf-8"))
+              if not any(kind == "javascript" for _, kind in parser.assets):
+                  raise ValueError("No JavaScript asset found")
+              if not any(kind == "css" for _, kind in parser.assets):
+                  raise ValueError("No CSS asset found")
+              for asset, kind in parser.assets:
+                  asset_url = urljoin(base_url, asset)
+                  content, content_type = fetch(asset_url)
+                  if kind not in content_type:
+                      raise ValueError(f"Unexpected content type for {asset}: {content_type}")
+                  if urlsplit(asset_url).netloc == urlsplit(base_url).netloc:
+                      local_file = (build_dir / unquote(urlsplit(asset_url).path).lstrip("/")).resolve()
+                      if not local_file.is_relative_to(build_dir) or content != local_file.read_bytes():
+                          raise ValueError(f"CloudFront did not return the deployed asset: {asset}")
+                  print(f"Asset OK: {asset}")
+
+          for attempt in range(1, 13):
+              try:
+                  check()
+                  print("Frontend health check passed.")
+                  break
+              except (OSError, UnicodeError, ValueError) as error:
+                  print(f"Health check attempt {attempt}/12 failed: {error}", flush=True)
+                  if attempt == 12:
+                      raise
+                  time.sleep(10)
+          PY
+
+      - name: Restore previous frontend on failure
+        if: ${{ failure() && steps.backup.outcome == 'success' && steps.deploy.outcome != 'skipped' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${{ steps.backup.outputs.previous_deployment_exists }}" != "true" ]; then
+            echo "::error::No previous deployment is available for rollback."
+            exit 1
+          fi
+          aws s3 sync \
+            "s3://organic-ecommerce-frontend/backups/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}/" \
+            s3://organic-ecommerce-frontend/latest/ \
+            --delete
+          INVALIDATION_ID="$(aws cloudfront create-invalidation \
+            --distribution-id "E40NQJ7TZ8TY9" \
+            --paths "/*" \
+            --query 'Invalidation.Id' \
+            --output text)"
+          aws cloudfront wait invalidation-completed \
+            --distribution-id "E40NQJ7TZ8TY9" \
+            --id "$INVALIDATION_ID"

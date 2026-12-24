@@ -17,6 +17,9 @@ jobs:
     name: Restore Previous Frontend Release
     runs-on: ubuntu-latest
     environment: development
+    concurrency:
+      group: aws-frontend-development
+      cancel-in-progress: false
 
     steps:
       - name: Validate release SHA
@@ -52,10 +55,17 @@ jobs:
             --delete
 
       - name: Invalidate CloudFront cache
+        shell: bash
         run: |
-          aws cloudfront create-invalidation \
+          set -euo pipefail
+          INVALIDATION_ID="$(aws cloudfront create-invalidation \
             --distribution-id "E40NQJ7TZ8TY9" \
-            --paths "/*"
+            --paths "/*" \
+            --query 'Invalidation.Id' \
+            --output text)"
+          aws cloudfront wait invalidation-completed \
+            --distribution-id "E40NQJ7TZ8TY9" \
+            --id "$INVALIDATION_ID"
 
       - name: Rollback completed
         run: |

@@ -66,6 +66,29 @@ Each branch has a stable tag and an immutable build tag:
 
 The build number comes from GitHub Actions and the timestamp is UTC.
 
+## AWS development frontend
+
+Build CI deploys the validated `dev` build from `dist/makhana-x/browser` to
+S3 and CloudFront. Build CI Test is a manual validation-only workflow; it does
+not publish images or deploy. Automatic and manual AWS deployments share a
+concurrency group, and automatic deployments reject superseded `dev` commits.
+
+The deployment saves a release under `releases/<commit-sha>/` and backs up the
+previous `latest/` under `backups/<run-id>-<run-attempt>/`. Release paths are
+keyed by commit but are not immutable: rerunning a commit can update its files.
+After deployment, the workflow waits for CloudFront invalidation and checks the
+deployed HTML and referenced JavaScript and CSS, including their contents for
+same-origin assets. If deployment or validation fails, it attempts to restore
+the backup and invalidate CloudFront again; the workflow still reports failure.
+A first deployment has no backup to restore.
+The manual rollback workflow restores a specified 40-character release SHA.
+
+The `development` GitHub environment must be trusted by the
+`GitHubActions-S3-Deploy` OIDC role. In addition to its S3 permissions, the
+role needs `cloudfront:CreateInvalidation` and `cloudfront:GetInvalidation`
+for `arn:aws:cloudfront::468979786858:distribution/E40NQJ7TZ8TY9`.
+After changing IAM permissions, verify a deployment and rollback end-to-end.
+
 ## SonarQube analysis
 
 SonarQube runs separately from Build CI on pushes to `dev`, `test`, and `prod`.
