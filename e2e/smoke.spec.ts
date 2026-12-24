@@ -45,3 +45,23 @@ test('cart drawer can be opened and closed', async ({ page }) => {
   await page.getByRole('button', { name: /Close cart/i }).click();
   await expect(page.getByRole('complementary', { name: 'Shopping cart' })).toBeHidden();
 });
+
+test('social links display icons in the contact section and footer', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 800 });
+  await page.goto('/#contact');
+  for (const [section, networks] of [
+    ['#contact', ['Instagram', 'Facebook', 'LinkedIn']],
+    ['.site-footer', ['Instagram', 'Facebook']],
+  ] as const) {
+    for (const network of networks) {
+      const link = page.locator(section).getByRole('link', { name: new RegExp(network) });
+      await expect(link).toBeVisible();
+      await expect(link.locator('.social-icon')).toBeVisible();
+      await expect(link).toHaveAttribute('target', '_blank');
+      await expect(link).toHaveAttribute('rel', 'noreferrer');
+    }
+  }
+  await expect(page.locator('#contact .social-links').getByRole('link', { name: /Facebook/ }))
+    .toHaveAttribute('href', 'https://facebook.com');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+});
