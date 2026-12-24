@@ -229,6 +229,13 @@ succeed: a failure in an enabled AWS deployment prevents Firebase CD for that ru
    invalidation completion before enabling production. Local mock tests do
    not prove that AWS permissions, bucket policies, or rollback work live.
 
+## Pull request reviews
+
+The repository code owner is `@akashkr101`. GitHub automatically requests
+their review for non-draft pull requests from other authors when the
+`CODEOWNERS` file exists on the target branch. GitHub does not allow authors
+to approve their own pull requests.
+
 ## SonarQube analysis
 
 SonarQube runs separately from Build CI on pushes to `dev`, `test`, and `prod`.
