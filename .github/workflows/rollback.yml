@@ -3,6 +3,12 @@ name: Manual Frontend Rollback
 on:
   workflow_dispatch:
     inputs:
+      target:
+        description: "AWS environment to restore"
+        required: true
+        type: choice
+        options: [development, test, production]
+        default: development
       release_sha:
         description: "Enter the GitHub commit SHA of the release to restore"
         required: true
@@ -16,57 +22,99 @@ jobs:
   rollback:
     name: Restore Previous Frontend Release
     runs-on: ubuntu-latest
-    environment: development
+    environment: ${{ inputs.target }}
     concurrency:
-      group: aws-frontend-development
+      group: aws-frontend-${{ inputs.target }}
       cancel-in-progress: false
+    env:
+      RELEASE_SHA: ${{ inputs.release_sha }}
+      TARGET: ${{ inputs.target }}
+      AWS_BUCKET: ${{ inputs.target == 'development' && 'organic-ecommerce-frontend' || vars[inputs.target == 'test' && 'AWS_TEST_S3_BUCKET' || 'AWS_PRODUCTION_S3_BUCKET'] }}
+      AWS_DISTRIBUTION: ${{ inputs.target == 'development' && 'E40NQJ7TZ8TY9' || vars[inputs.target == 'test' && 'AWS_TEST_DISTRIBUTION_ID' || 'AWS_PRODUCTION_DISTRIBUTION_ID'] }}
+      IMMUTABLE_RELEASES_ENABLED: ${{ vars.AWS_DEV_IMMUTABLE_RELEASES_ENABLED }}
+      OTHER_BUCKET: ${{ inputs.target == 'test' && vars.AWS_PRODUCTION_S3_BUCKET || inputs.target == 'production' && vars.AWS_TEST_S3_BUCKET || '' }}
+      OTHER_DISTRIBUTION: ${{ inputs.target == 'test' && vars.AWS_PRODUCTION_DISTRIBUTION_ID || inputs.target == 'production' && vars.AWS_TEST_DISTRIBUTION_ID || '' }}
 
     steps:
-      - name: Validate release SHA
-        env:
-          RELEASE_SHA: ${{ inputs.release_sha }}
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Validate release SHA and environment
+        shell: bash
         run: |
-          if [[ ! "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ ]]; then
-            echo "Invalid release SHA. Enter a 40-character commit SHA."
-            exit 1
+          set -euo pipefail
+          [[ "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::Invalid release SHA."; exit 1; }
+          [[ "$TARGET" == development || "$TARGET" == test || "$TARGET" == production ]] || exit 1
+          [[ "$AWS_BUCKET" =~ ^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$ ]] || { echo "::error::Invalid or missing S3 bucket."; exit 1; }
+          [[ "$AWS_DISTRIBUTION" =~ ^E[A-Z0-9]+$ ]] || { echo "::error::Invalid or missing CloudFront distribution."; exit 1; }
+          if [ "$TARGET" != development ]; then
+            [ "$AWS_BUCKET" != organic-ecommerce-frontend ] && [ "$AWS_DISTRIBUTION" != E40NQJ7TZ8TY9 ] || { echo "::error::Non-development resources must be isolated."; exit 1; }
+            [ -z "$OTHER_BUCKET" ] || [ "$AWS_BUCKET" != "$OTHER_BUCKET" ] || { echo "::error::Test and production buckets must differ."; exit 1; }
+            [ -z "$OTHER_DISTRIBUTION" ] || [ "$AWS_DISTRIBUTION" != "$OTHER_DISTRIBUTION" ] || { echo "::error::Test and production distributions must differ."; exit 1; }
           fi
 
       - name: Configure AWS credentials
         uses: aws-actions/configure-aws-credentials@v4
         with:
-          role-to-assume: arn:aws:iam::468979786858:role/GitHubActions-S3-Deploy
+          role-to-assume: ${{ inputs.target == 'development' && 'arn:aws:iam::468979786858:role/GitHubActions-S3-Deploy' || vars[inputs.target == 'test' && 'AWS_TEST_ROLE_ARN' || 'AWS_PRODUCTION_ROLE_ARN'] }}
           aws-region: ap-south-1
 
       - name: Verify release exists
-        env:
-          RELEASE_SHA: ${{ inputs.release_sha }}
+        id: release
+        shell: bash
         run: |
-          aws s3api head-object \
-            --bucket organic-ecommerce-frontend \
-            --key "releases/${RELEASE_SHA}/index.html"
+          set -euo pipefail
+          if [ "$TARGET" = development ] && [ "$IMMUTABLE_RELEASES_ENABLED" != true ]; then
+            aws s3api head-object --bucket "$AWS_BUCKET" --key "releases/${RELEASE_SHA}/index.html"
+            echo "format=legacy" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          mkdir "$RUNNER_TEMP/makhanax-release"
+          set +e
+          node scripts/aws-release.mjs download "$AWS_BUCKET" "$RELEASE_SHA" "$RUNNER_TEMP/makhanax-release"
+          STATUS=$?
+          set -e
+          if [ "$STATUS" -eq 2 ]; then
+            aws s3api head-object --bucket "$AWS_BUCKET" --key "releases/${RELEASE_SHA}/index.html"
+            echo "format=legacy" >> "$GITHUB_OUTPUT"
+          elif [ "$STATUS" -eq 0 ]; then
+            echo "format=immutable" >> "$GITHUB_OUTPUT"
+          else
+            exit "$STATUS"
+          fi
 
       - name: Restore previous frontend
+        shell: bash
         env:
-          RELEASE_SHA: ${{ inputs.release_sha }}
+          RELEASE_FORMAT: ${{ steps.release.outputs.format }}
         run: |
-          aws s3 sync \
-            "s3://organic-ecommerce-frontend/releases/${RELEASE_SHA}/" \
-            "s3://organic-ecommerce-frontend/latest/" \
-            --delete
+          set -euo pipefail
+          if [ "$RELEASE_FORMAT" = immutable ]; then
+            aws s3 sync "$RUNNER_TEMP/makhanax-release/" "s3://${AWS_BUCKET}/latest/" --delete
+          elif [ "$RELEASE_FORMAT" = legacy ]; then
+            aws s3 sync "s3://${AWS_BUCKET}/releases/${RELEASE_SHA}/" "s3://${AWS_BUCKET}/latest/" --delete
+          else
+            echo "::error::Release format was not verified."
+            exit 1
+          fi
 
       - name: Invalidate CloudFront cache
         shell: bash
         run: |
           set -euo pipefail
           INVALIDATION_ID="$(aws cloudfront create-invalidation \
-            --distribution-id "E40NQJ7TZ8TY9" \
+            --distribution-id "$AWS_DISTRIBUTION" \
             --paths "/*" \
             --query 'Invalidation.Id' \
             --output text)"
           aws cloudfront wait invalidation-completed \
-            --distribution-id "E40NQJ7TZ8TY9" \
+            --distribution-id "$AWS_DISTRIBUTION" \
             --id "$INVALIDATION_ID"
 
       - name: Rollback completed
-        run: |
-          echo "Frontend successfully restored to release: ${{ inputs.release_sha }}"
+        run: echo "Frontend successfully restored to release $RELEASE_SHA."

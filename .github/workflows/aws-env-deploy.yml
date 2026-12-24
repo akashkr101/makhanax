@@ -1,0 +1,214 @@
+name: Deploy isolated AWS frontend
+
+on:
+  workflow_call:
+    inputs:
+      target:
+        required: true
+        type: string
+      branch:
+        required: true
+        type: string
+      bucket:
+        required: true
+        type: string
+      distribution:
+        required: true
+        type: string
+      url:
+        required: true
+        type: string
+      role:
+        required: true
+        type: string
+      other_bucket:
+        required: false
+        type: string
+      other_distribution:
+        required: false
+        type: string
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.target }}
+    concurrency:
+      group: aws-frontend-${{ inputs.target }}
+      cancel-in-progress: false
+    env:
+      TARGET: ${{ inputs.target }}
+      TARGET_BRANCH: ${{ inputs.branch }}
+      AWS_BUCKET: ${{ inputs.bucket }}
+      AWS_DISTRIBUTION: ${{ inputs.distribution }}
+      FRONTEND_URL: ${{ inputs.url }}
+      AWS_ROLE: ${{ inputs.role }}
+      OTHER_BUCKET: ${{ inputs.other_bucket }}
+      OTHER_DISTRIBUTION: ${{ inputs.other_distribution }}
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Validate isolated environment
+        shell: bash
+        run: |
+          set -euo pipefail
+          { [ "$TARGET" = test ] && [ "$TARGET_BRANCH" = test ]; } || { [ "$TARGET" = production ] && [ "$TARGET_BRANCH" = prod ]; } || { echo "::error::Invalid deployment target."; exit 1; }
+          [[ "$AWS_BUCKET" =~ ^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$ ]] || { echo "::error::Invalid or missing S3 bucket."; exit 1; }
+          [[ "$AWS_DISTRIBUTION" =~ ^E[A-Z0-9]+$ ]] || { echo "::error::Invalid or missing CloudFront distribution."; exit 1; }
+          [[ "$FRONTEND_URL" =~ ^https://[a-z0-9.-]+/?$ ]] || { echo "::error::Invalid or missing HTTPS frontend URL."; exit 1; }
+          [[ "$AWS_ROLE" =~ ^arn:aws:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]+$ ]] || { echo "::error::Invalid or missing IAM role ARN."; exit 1; }
+          [ "$AWS_BUCKET" != organic-ecommerce-frontend ] && [ "$AWS_DISTRIBUTION" != E40NQJ7TZ8TY9 ] || { echo "::error::Non-development resources must be isolated."; exit 1; }
+          [ -z "$OTHER_BUCKET" ] || [ "$AWS_BUCKET" != "$OTHER_BUCKET" ] || { echo "::error::Test and production buckets must differ."; exit 1; }
+          [ -z "$OTHER_DISTRIBUTION" ] || [ "$AWS_DISTRIBUTION" != "$OTHER_DISTRIBUTION" ] || { echo "::error::Test and production distributions must differ."; exit 1; }
+
+      - name: Reject superseded commits
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EXPECTED_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          CURRENT_SHA="$(gh api "repos/$GITHUB_REPOSITORY/branches/$TARGET_BRANCH" --jq '.commit.sha')"
+          if [ "$CURRENT_SHA" != "$EXPECTED_SHA" ]; then
+            echo "::error::A newer branch commit exists; refusing to deploy an older build."
+            exit 1
+          fi
+
+      - name: Download validated Angular artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: web-${{ inputs.branch }}-${{ github.sha }}
+          path: dist/makhana-x/browser
+
+      - name: Configure AWS credentials using GitHub OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ inputs.role }}
+          aws-region: ap-south-1
+
+      - name: Save release
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/aws-release.mjs publish "$AWS_BUCKET" "$GITHUB_SHA" dist/makhana-x/browser
+
+      - name: Back up current deployment
+        id: backup
+        shell: bash
+        run: |
+          set -euo pipefail
+          EXISTING_FILES="$(aws s3api list-objects-v2 \
+            --bucket "$AWS_BUCKET" --prefix latest/ --max-keys 1 --query 'KeyCount' --output text)"
+          if [ "$EXISTING_FILES" -gt 0 ]; then
+            aws s3 sync "s3://${AWS_BUCKET}/latest/" \
+              "s3://${AWS_BUCKET}/backups/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}/" --delete
+            echo "previous_deployment_exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "previous_deployment_exists=false" >> "$GITHUB_OUTPUT"
+            echo "No previous deployment is available for rollback."
+          fi
+
+      - name: Deploy latest frontend
+        id: deploy
+        shell: bash
+        run: |
+          set -euo pipefail
+          aws s3 sync dist/makhana-x/browser/ "s3://${AWS_BUCKET}/latest/" --delete
+
+      - name: Invalidate CloudFront cache
+        shell: bash
+        run: |
+          set -euo pipefail
+          INVALIDATION_ID="$(aws cloudfront create-invalidation \
+            --distribution-id "$AWS_DISTRIBUTION" --paths "/*" --query 'Invalidation.Id' --output text)"
+          aws cloudfront wait invalidation-completed --distribution-id "$AWS_DISTRIBUTION" --id "$INVALIDATION_ID"
+
+      - name: Verify frontend health
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 <<'PY'
+          import hashlib
+          import os
+          import time
+          from html.parser import HTMLParser
+          from pathlib import Path
+          from urllib.parse import unquote, urljoin, urlsplit
+          from urllib.request import Request, urlopen
+
+          base_url = os.environ["FRONTEND_URL"].rstrip("/") + "/"
+          build_dir = Path("dist/makhana-x/browser").resolve()
+          expected = hashlib.sha256((build_dir / "index.html").read_bytes()).digest()
+
+          class AssetParser(HTMLParser):
+              def __init__(self):
+                  super().__init__()
+                  self.assets = []
+
+              def handle_starttag(self, tag, attrs):
+                  attrs = dict(attrs)
+                  if tag == "script" and attrs.get("src"):
+                      self.assets.append((attrs["src"], "javascript"))
+                  if tag == "link" and "stylesheet" in attrs.get("rel", "").lower().split() and attrs.get("href"):
+                      self.assets.append((attrs["href"], "css"))
+
+          def fetch(url):
+              request = Request(url, headers={"User-Agent": "GitHub-Actions-Health-Check"})
+              with urlopen(request, timeout=20) as response:
+                  return response.read(), response.headers.get("Content-Type", "").lower()
+
+          def check():
+              html, content_type = fetch(base_url)
+              if "text/html" not in content_type or hashlib.sha256(html).digest() != expected:
+                  raise ValueError("CloudFront did not return the deployed index.html")
+              parser = AssetParser()
+              parser.feed(html.decode("utf-8"))
+              if not any(kind == "javascript" for _, kind in parser.assets):
+                  raise ValueError("No JavaScript asset found")
+              if not any(kind == "css" for _, kind in parser.assets):
+                  raise ValueError("No CSS asset found")
+              for asset, kind in parser.assets:
+                  asset_url = urljoin(base_url, asset)
+                  content, content_type = fetch(asset_url)
+                  if kind not in content_type:
+                      raise ValueError(f"Unexpected content type for {asset}: {content_type}")
+                  if urlsplit(asset_url).netloc == urlsplit(base_url).netloc:
+                      local_file = (build_dir / unquote(urlsplit(asset_url).path).lstrip("/")).resolve()
+                      if not local_file.is_relative_to(build_dir) or content != local_file.read_bytes():
+                          raise ValueError(f"CloudFront did not return the deployed asset: {asset}")
+                  print(f"Asset OK: {asset}")
+
+          for attempt in range(1, 13):
+              try:
+                  check()
+                  print("Frontend health check passed.")
+                  break
+              except (OSError, UnicodeError, ValueError) as error:
+                  print(f"Health check attempt {attempt}/12 failed: {error}", flush=True)
+                  if attempt == 12:
+                      raise
+                  time.sleep(10)
+          PY
+
+      - name: Restore previous frontend on failure
+        if: ${{ failure() && steps.backup.outcome == 'success' && steps.deploy.outcome != 'skipped' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${{ steps.backup.outputs.previous_deployment_exists }}" != "true" ]; then
+            echo "::error::No previous deployment is available for rollback."
+            exit 1
+          fi
+          aws s3 sync "s3://${AWS_BUCKET}/backups/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}/" \
+            "s3://${AWS_BUCKET}/latest/" --delete
+          INVALIDATION_ID="$(aws cloudfront create-invalidation \
+            --distribution-id "$AWS_DISTRIBUTION" --paths "/*" --query 'Invalidation.Id' --output text)"
+          aws cloudfront wait invalidation-completed --distribution-id "$AWS_DISTRIBUTION" --id "$INVALIDATION_ID"

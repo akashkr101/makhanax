@@ -43,6 +43,9 @@ jobs:
       - name: Run tests with coverage
         run: npm run test:coverage
 
+      - name: Test deployment rollback
+        run: npm run test:deployment
+
       - name: Install backend dependencies
         run: npm ci --prefix functions
 
@@ -91,6 +94,9 @@ jobs:
 
       - name: Run browser smoke tests
         run: npm run test:e2e:ci
+
+      - name: Run isolated login and checkout tests
+        run: npm run test:e2e:emulator
 
       - name: Upload validated web artifact
         if: github.event_name != 'pull_request'
@@ -375,6 +381,14 @@ jobs:
       group: aws-frontend-development
       cancel-in-progress: false
     steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
       - name: Reject superseded commits
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -400,12 +414,18 @@ jobs:
           aws-region: ap-south-1
 
       - name: Save release
+        env:
+          IMMUTABLE_RELEASES_ENABLED: ${{ vars.AWS_DEV_IMMUTABLE_RELEASES_ENABLED }}
         shell: bash
         run: |
           set -euo pipefail
-          aws s3 sync dist/makhana-x/browser/ \
-            s3://organic-ecommerce-frontend/releases/${GITHUB_SHA}/ \
-            --delete
+          if [ "$IMMUTABLE_RELEASES_ENABLED" = true ]; then
+            node scripts/aws-release.mjs publish organic-ecommerce-frontend \
+              "$GITHUB_SHA" dist/makhana-x/browser
+          else
+            aws s3 sync dist/makhana-x/browser/ \
+              "s3://organic-ecommerce-frontend/releases/${GITHUB_SHA}/" --delete
+          fi
 
       - name: Back up current deployment
         id: backup
@@ -538,3 +558,31 @@ jobs:
           aws cloudfront wait invalidation-completed \
             --distribution-id "E40NQJ7TZ8TY9" \
             --id "$INVALIDATION_ID"
+
+  deploy-aws-test:
+    if: vars.AWS_TEST_DEPLOY_ENABLED == 'true' && github.event_name != 'pull_request' && github.ref == 'refs/heads/test'
+    needs: build
+    uses: ./.github/workflows/aws-env-deploy.yml
+    with:
+      target: test
+      branch: test
+      bucket: ${{ vars.AWS_TEST_S3_BUCKET }}
+      distribution: ${{ vars.AWS_TEST_DISTRIBUTION_ID }}
+      url: ${{ vars.AWS_TEST_FRONTEND_URL }}
+      role: ${{ vars.AWS_TEST_ROLE_ARN }}
+      other_bucket: ${{ vars.AWS_PRODUCTION_S3_BUCKET }}
+      other_distribution: ${{ vars.AWS_PRODUCTION_DISTRIBUTION_ID }}
+
+  deploy-aws-production:
+    if: vars.AWS_PRODUCTION_DEPLOY_ENABLED == 'true' && github.event_name != 'pull_request' && github.ref == 'refs/heads/prod'
+    needs: build
+    uses: ./.github/workflows/aws-env-deploy.yml
+    with:
+      target: production
+      branch: prod
+      bucket: ${{ vars.AWS_PRODUCTION_S3_BUCKET }}
+      distribution: ${{ vars.AWS_PRODUCTION_DISTRIBUTION_ID }}
+      url: ${{ vars.AWS_PRODUCTION_FRONTEND_URL }}
+      role: ${{ vars.AWS_PRODUCTION_ROLE_ARN }}
+      other_bucket: ${{ vars.AWS_TEST_S3_BUCKET }}
+      other_distribution: ${{ vars.AWS_TEST_DISTRIBUTION_ID }}

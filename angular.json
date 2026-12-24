@@ -87,6 +87,18 @@
               "extractLicenses": false,
               "sourceMap": true
             },
+            "emulator": {
+              "browser": "src/main.emulator.ts",
+              "fileReplacements": [
+                {
+                  "replace": "src/environments/environment.ts",
+                  "with": "src/environments/environment.emulator.ts"
+                }
+              ],
+              "optimization": false,
+              "extractLicenses": false,
+              "sourceMap": true
+            },
             "test": {
               "fileReplacements": [
                 {
@@ -109,6 +121,9 @@
             },
             "development": {
               "buildTarget": "makhana-x:build:development"
+            },
+            "emulator": {
+              "buildTarget": "makhana-x:build:emulator"
             },
             "test": {
               "buildTarget": "makhana-x:build:test"
