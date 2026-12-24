@@ -14,8 +14,10 @@
     "test:build": "node scripts/build-artifact.test.mjs",
     "test:coverage": "c8 --reporter=lcov --reporter=text --reports-dir=coverage npm test",
     "test:security": "npm run build --prefix functions && node scripts/run-backend-security.mjs",
+    "test:deployment": "node --test scripts/deployment-rollback.test.mjs scripts/aws-release.test.mjs",
     "test:e2e": "playwright test",
-    "test:e2e:ci": "playwright test"
+    "test:e2e:ci": "playwright test",
+    "test:e2e:emulator": "npx --yes firebase-tools@15.33.0 emulators:exec --only auth,firestore --project demo-makhanax \"playwright test --config playwright.emulator.config.ts\""
   },
   "private": true,
   "packageManager": "npm@11.14.1",

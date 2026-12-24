@@ -66,28 +66,175 @@ Each branch has a stable tag and an immutable build tag:
 
 The build number comes from GitHub Actions and the timestamp is UTC.
 
-## AWS development frontend
+## AWS frontend deployment
 
 Build CI deploys the validated `dev` build from `dist/makhana-x/browser` to
-S3 and CloudFront. Build CI Test is a manual validation-only workflow; it does
-not publish images or deploy. Automatic and manual AWS deployments share a
-concurrency group, and automatic deployments reject superseded `dev` commits.
+S3 and CloudFront. Optional isolated `test` and `prod` AWS deployments
+are disabled until explicitly enabled with the repository variables below.
+Automatic and manual deployments for each environment share a concurrency
+group, and automatic deployments reject superseded branch commits.
 
-The deployment saves a release under `releases/<commit-sha>/` and backs up the
-previous `latest/` under `backups/<run-id>-<run-attempt>/`. Release paths are
-keyed by commit but are not immutable: rerunning a commit can update its files.
+The test and production deployments save a release under
+`immutable-releases/<commit-sha>/` using conditional S3 uploads. Development
+uses the legacy release path until the `AWS_DEV_IMMUTABLE_RELEASES_ENABLED`
+repository variable is set to `true`, after its IAM permissions and bucket
+policy have been updated. Leave that variable enabled when manually restoring
+development's immutable releases. Each deployment backs up the previous `latest/` under
+`backups/<run-id>-<run-attempt>/`. A manifest fixes the files and hashes for
+each release; reruns resume only when the build is identical, and incomplete
+or corrupt releases cannot be restored. Apply the bucket policy below to
+enforce write-once behavior independently of the workflow. Existing
+`releases/<commit-sha>/` releases remain available for manual rollback but are
+legacy, mutable releases.
 After deployment, the workflow waits for CloudFront invalidation and checks the
 deployed HTML and referenced JavaScript and CSS, including their contents for
 same-origin assets. If deployment or validation fails, it attempts to restore
 the backup and invalidate CloudFront again; the workflow still reports failure.
-A first deployment has no backup to restore.
-The manual rollback workflow restores a specified 40-character release SHA.
+A first deployment has no backup to restore. The manual rollback workflow
+accepts an environment and a 40-character release SHA.
 
 The `development` GitHub environment must be trusted by the
 `GitHubActions-S3-Deploy` OIDC role. In addition to its S3 permissions, the
 role needs `cloudfront:CreateInvalidation` and `cloudfront:GetInvalidation`
 for `arn:aws:cloudfront::468979786858:distribution/E40NQJ7TZ8TY9`.
-After changing IAM permissions, verify a deployment and rollback end-to-end.
+The role also needs `s3:GetObject` and `s3:PutObject` on
+`immutable-releases/*`. The GitHub-hosted AWS CLI must support
+`s3api put-object --if-none-match`.
+
+Run `npm run test:deployment` to simulate the AWS workflow's backup and
+rollback commands with a local mock. This checks restoration, missing backups,
+manual rollback, and invalidation failures without accessing AWS. It is not a
+substitute for an end-to-end rollback test in isolated AWS infrastructure.
+The simulation requires Bash (on Windows, Git Bash is supported).
+
+### Preparing test and production in AWS
+
+These resources are not created by this repository and may incur AWS charges.
+Keep deployment flags disabled until the resources and permissions are checked.
+Firebase uses separate resources, but its CD workflow requires Build CI to
+succeed: a failure in an enabled AWS deployment prevents Firebase CD for that run.
+
+1. For each environment, create a **different** private, versioned S3 bucket
+   in `ap-south-1`, with Block Public Access enabled and S3-managed encryption.
+   Do not reuse the development bucket or distribution.
+2. Create a separate CloudFront distribution for each bucket. Use its S3 REST
+   origin with Origin Access Control, origin path `/latest`, HTTPS redirection,
+   default root object `index.html`, and SPA 403/404 fallback to `/index.html`.
+   Add the OAC read permission for `latest/*` to the bucket's existing policy,
+   restricted to that distribution's ARN. Replace the placeholders below:
+
+   ```json
+   {
+     "Sid": "AllowCloudFrontLatest",
+     "Effect": "Allow",
+     "Principal": { "Service": "cloudfront.amazonaws.com" },
+     "Action": "s3:GetObject",
+     "Resource": "arn:aws:s3:::BUCKET_NAME/latest/*",
+     "Condition": {
+       "StringEquals": {
+         "AWS:SourceArn": "arn:aws:cloudfront::ACCOUNT_ID:distribution/DISTRIBUTION_ID"
+       }
+     }
+   }
+   ```
+
+3. Create separate IAM OIDC roles for the GitHub `test` and `production`
+   environments. Use the existing GitHub OIDC provider and restrict each
+   role's trust policy to `token.actions.githubusercontent.com:aud` equal to
+   `sts.amazonaws.com` and `token.actions.githubusercontent.com:sub` equal to
+   `repo:akashkr101/makhanax:environment:test` or
+   `repo:akashkr101/makhanax:environment:production`, respectively.
+   Restrict each role's permissions to its own bucket and distribution:
+   `s3:ListBucket` on the bucket; `s3:GetObject` on `latest/*`, `backups/*`,
+   `immutable-releases/*`, and legacy `releases/*`; `s3:PutObject` on
+   `latest/*`, `backups/*`, and `immutable-releases/*`; `s3:DeleteObject` on
+   `latest/*` and `backups/*`; and `cloudfront:CreateInvalidation` and
+   `cloudfront:GetInvalidation` on its distribution. Do not grant the role
+   permission to modify the bucket policy or delete immutable releases. For
+   each role, substitute `ACCOUNT_ID` and the GitHub `ENVIRONMENT` (`test` or
+   `production`) in this trust policy:
+
+   ```json
+   {
+     "Version": "2012-10-17",
+     "Statement": [{
+       "Effect": "Allow",
+       "Principal": {
+         "Federated": "arn:aws:iam::ACCOUNT_ID:oidc-provider/token.actions.githubusercontent.com"
+       },
+       "Action": "sts:AssumeRoleWithWebIdentity",
+       "Condition": {
+         "StringEquals": {
+           "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
+           "token.actions.githubusercontent.com:sub": "repo:akashkr101/makhanax:environment:ENVIRONMENT"
+         }
+       }
+     }]
+   }
+   ```
+
+4. Add the following **repository Actions variables** in GitHub. They are
+   identifiers, not credentials. The URLs are HTTPS CloudFront URLs without a
+   path. Use repository-level variables rather than environment-level variables
+   so both environments can be compared for accidental resource reuse.
+
+   | Test | Production |
+   | --- | --- |
+   | `AWS_TEST_S3_BUCKET` | `AWS_PRODUCTION_S3_BUCKET` |
+   | `AWS_TEST_DISTRIBUTION_ID` | `AWS_PRODUCTION_DISTRIBUTION_ID` |
+   | `AWS_TEST_FRONTEND_URL` | `AWS_PRODUCTION_FRONTEND_URL` |
+   | `AWS_TEST_ROLE_ARN` | `AWS_PRODUCTION_ROLE_ARN` |
+   | `AWS_TEST_DEPLOY_ENABLED` | `AWS_PRODUCTION_DEPLOY_ENABLED` |
+
+   Set an environment's `*_DEPLOY_ENABLED` to `true` only when ready for
+   deployments. A push to its branch then deploys after the Build CI build
+   job succeeds.
+   Restrict the GitHub `test` and `production` environments to their respective
+   `test` and `prod` branches. Configure required reviewers as needed,
+   particularly for `production`.
+5. Add the following statements to each bucket's **existing** bucket policy,
+   replacing `BUCKET_NAME`. Do not replace the OAC statement. These statements
+   apply only to new immutable releases, not `latest/` or legacy releases.
+
+   ```json
+   {
+     "Sid": "RequireConditionalReleaseWrites",
+     "Effect": "Deny",
+     "Principal": "*",
+     "Action": "s3:PutObject",
+     "Resource": "arn:aws:s3:::BUCKET_NAME/immutable-releases/*",
+     "Condition": { "Null": { "s3:if-none-match": "true" } }
+   }
+   ```
+
+   ```json
+   {
+     "Sid": "PreventReleaseDeletion",
+     "Effect": "Deny",
+     "Principal": "*",
+     "Action": ["s3:DeleteObject", "s3:DeleteObjectVersion"],
+     "Resource": "arn:aws:s3:::BUCKET_NAME/immutable-releases/*"
+   }
+   ```
+
+   The policy prohibits multipart uploads and S3 copy operations in this
+   prefix; the release uploader uses conditional single-part uploads. Do not
+   configure lifecycle expiration for this prefix, and restrict who can change
+   bucket policies and lifecycle rules. This is not S3 Object Lock and does not
+   prevent an authorized administrator from changing those controls.
+   Apply these statements to the development bucket as well before enabling
+   `AWS_DEV_IMMUTABLE_RELEASES_ENABLED`.
+6. First deploy and test in an isolated non-production environment, including
+   a controlled failed deployment and rollback. Verify CloudFront content and
+   invalidation completion before enabling production. Local mock tests do
+   not prove that AWS permissions, bucket policies, or rollback work live.
+
+## Pull request reviews
+
+The repository code owner is `@akashkr101`. GitHub automatically requests
+their review for non-draft pull requests from other authors when the
+`CODEOWNERS` file exists on the target branch. GitHub does not allow authors
+to approve their own pull requests.
 
 ## SonarQube analysis
 
@@ -154,6 +301,12 @@ Run the Playwright browser smoke suite locally:
 npx playwright install chromium
 npm run test:e2e
 ```
+
+For the login and checkout flow, run `npm run test:e2e:emulator`. This starts
+local Firebase Auth and Firestore emulators with a disposable demo project and
+an emulator-only Angular configuration; it does not use a live Firebase
+project. Java 21, the Firebase CLI's emulator prerequisites, and Chromium are
+required. Ports 9099, 8081, and 4211 must be available.
 
 Set `PLAYWRIGHT_BASE_URL` to test an already deployed environment:
 
