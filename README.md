@@ -1,6 +1,16 @@
 # MakhanaX
 
-This project was generated using [Angular CLI](https://github.com/angular/angular-cli) version 22.1.3.
+A production-focused Angular application demonstrating Firebase integration, AWS delivery, Docker containerization, immutable releases, rollback automation, and CI/CD workflows.
+
+## Highlights
+
+- Angular 22 application
+- Firebase Authentication and Firestore integration
+- GitHub Actions build and deployment workflows
+- AWS S3 and CloudFront delivery
+- Immutable S3 releases and rollback support
+- Docker image build, scanning, SBOM, and signing checks
+- Playwright end-to-end tests
 
 ## Development server
 
