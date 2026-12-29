@@ -12,6 +12,22 @@ A production-focused Angular application demonstrating Firebase integration, AWS
 - Docker image build, scanning, SBOM, and signing checks
 - Playwright end-to-end tests
 
+## Architecture
+
+```mermaid
+flowchart LR
+    push["Push to dev, test or prod"] --> ci["Build CI: audit, test, build"]
+    ci -->|validated artifact| cd["CD workflow"]
+    cd --> hosting["Firebase Hosting"]
+    cd --> rules["Firestore security rules"]
+    ci -->|dev branch| aws["S3 + CloudFront"]
+    ci -.->|test or prod, when enabled| awsenv["Isolated S3 + CloudFront"]
+    hosting --> app["Angular app"]
+    aws --> app
+    awsenv -.-> app
+    app --> firebase["Firebase Auth and Firestore"]
+```
+
 ## Development server
 
 To start a local development server, run:
