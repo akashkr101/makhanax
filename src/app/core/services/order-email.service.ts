@@ -22,7 +22,7 @@ export class OrderEmailService {
     return this.sendEmail(order.customerEmail, order.customerName, 'order_confirmation', {
       to_email: order.customerEmail,
       to_name: order.customerName || 'Customer',
-      order_id: order.id,
+      order_id: order.referenceNumber ?? order.id,
       order_total: this.formatPrice(order.total),
       order_date: new Date(order.placedAt).toLocaleDateString('en-IN'),
       payment_method: order.paymentMethod.toUpperCase(),
@@ -44,7 +44,7 @@ export class OrderEmailService {
     return this.sendEmail(order.customerEmail, order.customerName, 'order_status_update', {
       to_email: order.customerEmail,
       to_name: order.customerName || 'Customer',
-      order_id: order.id,
+      order_id: order.referenceNumber ?? order.id,
       status: order.status,
       status_message: statusMessages[order.status],
       order_total: this.formatPrice(order.total)
@@ -58,7 +58,7 @@ export class OrderEmailService {
     return this.sendEmail(order.customerEmail, order.customerName, 'order_receipt', {
       to_email: order.customerEmail,
       to_name: order.customerName || 'Customer',
-      order_id: order.id,
+      order_id: order.referenceNumber ?? order.id,
       order_date: new Date(order.placedAt).toLocaleDateString('en-IN'),
       order_items: order.items
         .map((item) => `${item.quantity} x ${item.name} (${item.size}) - ${this.formatPrice(item.price * item.quantity)}`)

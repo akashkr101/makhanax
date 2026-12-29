@@ -28,8 +28,9 @@ test('email login and checkout persist an order and reserve stock in the emulato
     try {
       await testEnv.withSecurityRulesDisabled(async (context) => {
         const db = context.firestore();
+        await setDoc(doc(db, 'reference-counters', 'orders'), { value: 0, requestId: '' });
         await setDoc(doc(db, 'customers', uid), {
-          displayName: '', email, phoneNumber: '', role: 'CUSTOMER',
+          displayName: '', email, phoneNumber: '', role: 'CUSTOMER', referenceNumber: 1,
         });
         await setDoc(doc(db, 'products', productId), {
           name: productName, category: 'normal', size: '250g', price: 299,
@@ -71,6 +72,7 @@ test('email login and checkout persist an order and reserve stock in the emulato
         expect(order['total']).toBe(299);
         expect(order['items'][0]['productId']).toBe(productId);
         expect(order['paymentMethod']).toBe('cod');
+        expect(order['referenceNumber']).toBe(1);
         expect((await getDoc(doc(db, 'products', productId))).data()?.['stock']).toBe(1);
       });
     } finally {

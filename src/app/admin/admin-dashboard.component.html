@@ -92,7 +92,7 @@
         <tbody>
           @for (order of recentOrders(); track order.id) {
             <tr>
-              <td>#{{ order.id.slice(-4) }}</td>
+              <td>#{{ order.referenceNumber ?? order.id }}</td>
               <td>{{ customerNameForOrder(order) }}</td>
               <td>{{ formatPrice(order.total) }}</td>
               <td>{{ order.paymentMethod | uppercase }}</td>
@@ -150,7 +150,7 @@
         <tbody>
           @for (order of orderHistoryService.allOrders(); track order.id) {
             <tr>
-              <td>#{{ order.id.slice(-4) }}</td>
+              <td>#{{ order.referenceNumber ?? order.id }}</td>
               <td>{{ customerNameForOrder(order) }}</td>
               <td class="admin-email-cell">{{ customerEmailForOrder(order) }}</td>
               <td>{{ order.items.length }}</td>
@@ -177,7 +177,7 @@
         <tbody>
           @for (customer of customerDirectoryService.customers(); track customer.id) {
             <tr>
-              <td>{{ customer.id.slice(0, 6) }}</td>
+              <td>{{ customer.referenceNumber ?? customer.id }}</td>
               <td>{{ customer.displayName || '—' }}</td>
               <td>{{ customer.email || customer.phoneNumber || '—' }}</td>
               <td><span class="status-badge" [class]="customer.role.toLowerCase()">{{ customer.role }}</span></td>

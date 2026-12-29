@@ -96,6 +96,22 @@ if (process.argv[2] === '--mock-aws') {
     assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
   }
 
+  test('manual rollback requires compatibility confirmation after numbering is enabled', () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), 'makhanax-rollback-'));
+    try {
+      const validate = step(manual, 'Validate release SHA and environment');
+      const environment = {
+        RELEASE_SHA: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+        NUMBERING_READY: 'true',
+        NUMBERING_COMPATIBLE: 'false',
+      };
+      assert.notEqual(run(root, validate, environment).status, 0);
+      success(run(root, validate, { ...environment, NUMBERING_COMPATIBLE: 'true' }));
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   test('post-deployment failure restores exactly the previous snapshot and waits for invalidation', () => {
     const root = mkdtempSync(path.join(os.tmpdir(), 'makhanax-rollback-'));
     try {

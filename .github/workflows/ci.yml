@@ -373,7 +373,7 @@ jobs:
 
   deploy-frontend-to-s3:
     name: Deploy Angular UI with Health Check and Rollback
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/dev'
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/dev' && vars.NUMERIC_REFERENCES_DEV_READY == 'true'
     needs: build
     runs-on: ubuntu-latest
     environment: development
@@ -538,7 +538,7 @@ jobs:
           PY
 
       - name: Restore previous frontend on failure
-        if: ${{ failure() && steps.backup.outcome == 'success' && steps.deploy.outcome != 'skipped' }}
+        if: ${{ failure() && vars.NUMERIC_REFERENCES_DEV_ROLLBACK_READY == 'true' && steps.backup.outcome == 'success' && steps.deploy.outcome != 'skipped' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -560,7 +560,7 @@ jobs:
             --id "$INVALIDATION_ID"
 
   deploy-aws-test:
-    if: vars.AWS_TEST_DEPLOY_ENABLED == 'true' && github.event_name != 'pull_request' && github.ref == 'refs/heads/test'
+    if: vars.AWS_TEST_DEPLOY_ENABLED == 'true' && vars.NUMERIC_REFERENCES_TEST_READY == 'true' && github.event_name != 'pull_request' && github.ref == 'refs/heads/test'
     needs: build
     uses: ./.github/workflows/aws-env-deploy.yml
     with:
@@ -574,7 +574,7 @@ jobs:
       other_distribution: ${{ vars.AWS_PRODUCTION_DISTRIBUTION_ID }}
 
   deploy-aws-production:
-    if: vars.AWS_PRODUCTION_DEPLOY_ENABLED == 'true' && github.event_name != 'pull_request' && github.ref == 'refs/heads/prod'
+    if: vars.AWS_PRODUCTION_DEPLOY_ENABLED == 'true' && vars.NUMERIC_REFERENCES_PROD_READY == 'true' && github.event_name != 'pull_request' && github.ref == 'refs/heads/prod'
     needs: build
     uses: ./.github/workflows/aws-env-deploy.yml
     with:

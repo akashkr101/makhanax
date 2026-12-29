@@ -1,10 +1,11 @@
 import { Injectable, inject, signal } from '@angular/core';
 import { FirebaseApp, initializeApp } from 'firebase/app';
 import { Auth, ConfirmationResult, RecaptchaVerifier, createUserWithEmailAndPassword, getAuth, onAuthStateChanged, sendEmailVerification, sendPasswordResetEmail, signInWithEmailAndPassword, signInWithPhoneNumber, signOut, updateProfile } from 'firebase/auth';
-import { doc, getDoc, getFirestore, increment, setDoc } from 'firebase/firestore';
+import { doc, getFirestore, increment, setDoc } from 'firebase/firestore';
 import { environment } from '../../../environments/environment';
 import { NotificationService } from './notification.service';
 import { isAdminEmail, normalizeUserRole } from './rbac.service';
+import { nextReference, runReferenceTransaction } from './reference-number';
 
 export type AuthStep = 'phone' | 'verification' | 'email' | 'verified';
 export type EmailAuthMode = 'signIn' | 'register';
@@ -82,17 +83,24 @@ export class AuthService {
     try {
       const customerDoc = doc(this.firestore, 'customers', userId);
       const statsDoc = doc(this.firestore, 'site-stats', 'community');
-      const snapshot = await getDoc(customerDoc);
-      const existingRole = snapshot.data()?.['role'] as UserRole | undefined;
       const normalizedEmail = email.trim().toLowerCase();
       const configuredRole: UserRole = isAdminEmail(normalizedEmail, environment.adminEmails) ? 'ADMIN' : 'CUSTOMER';
-      const assignedRole = normalizeUserRole(configuredRole === 'ADMIN' ? 'ADMIN' : existingRole ?? 'CUSTOMER');
-      await setDoc(customerDoc, {
-        displayName, email, phoneNumber,
-        role: assignedRole,
-        updatedAt: new Date().toISOString()
-      }, { merge: true });
-      if (!snapshot.exists()) {
+      const { assignedRole, created } = await runReferenceTransaction(this.firestore, async (transaction, attempt) => {
+        const snapshot = await transaction.get(customerDoc);
+        const existingRole = snapshot.data()?.['role'] as UserRole | undefined;
+        const assignedRole = normalizeUserRole(configuredRole === 'ADMIN' ? 'ADMIN' : existingRole ?? 'CUSTOMER');
+        let referenceNumber: number | undefined;
+        if (!snapshot.exists()) {
+          referenceNumber = await nextReference(transaction, this.firestore, 'customers', attempt);
+          transaction.set(doc(this.firestore, 'reference-counters', 'customers'), { value: referenceNumber });
+        }
+        transaction.set(customerDoc, {
+          displayName, email, phoneNumber, role: assignedRole, updatedAt: new Date().toISOString(),
+          ...(referenceNumber === undefined ? {} : { referenceNumber })
+        }, { merge: true });
+        return { assignedRole, created: !snapshot.exists() };
+      });
+      if (created) {
         try {
           await setDoc(statsDoc, {
             customerCount: increment(1),
@@ -105,6 +113,7 @@ export class AuthService {
       this.role.set(assignedRole);
     } catch (error: unknown) {
       console.error('Syncing customer directory failed:', error);
+      this.error.set('Could not sync your customer account. Please try signing in again.');
       this.role.set('CUSTOMER');
     }
   }

@@ -23,6 +23,13 @@ export const createOrder = onCall({ region: 'asia-south1', maxInstances: 10 }, a
   return firestore.runTransaction(async (transaction) => {
     const existing = await transaction.get(orderRef);
     if (existing.exists) return { ...existing.data(), id: existing.id };
+    const counterRef = firestore.doc('reference-counters/orders');
+    const counter = await transaction.get(counterRef);
+    const current: unknown = counter.data()?.['value'];
+    if (!counter.exists || typeof current !== 'number' || !Number.isSafeInteger(current) ||
+        current < 0 || current >= Number.MAX_SAFE_INTEGER) {
+      throw new HttpsError('failed-precondition', 'Order numbering is not ready.');
+    }
     const productIds = [...new Set(checkout.items.map((item) => item.productId))];
     const snapshots = await transaction.getAll(...productIds.map((id) => firestore.doc(`products/${id}`)));
     const catalog = snapshots.filter((snapshot) => snapshot.exists)
@@ -35,6 +42,7 @@ export const createOrder = onCall({ region: 'asia-south1', maxInstances: 10 }, a
     }
     const order = {
       ...priced,
+      referenceNumber: current + 1,
       userId,
       customerName: checkout.customerName,
       customerEmail: checkout.customerEmail,
@@ -50,6 +58,7 @@ export const createOrder = onCall({ region: 'asia-south1', maxInstances: 10 }, a
       const product = catalog.find((candidate) => candidate.id === item.productId)!;
       transaction.update(firestore.doc(`products/${item.productId}`), { stock: product.stock - item.quantity });
     }
+    transaction.set(counterRef, { value: current + 1, requestId: checkout.requestId });
     transaction.create(orderRef, order);
     return { ...order, id: orderRef.id };
   });
@@ -140,6 +149,7 @@ interface OrderLineItem {
 }
 
 interface OrderRecord {
+  referenceNumber?: number;
   customerName?: string;
   customerEmail?: string;
   paymentMethod?: string;
@@ -179,7 +189,7 @@ export const sendOrderConfirmationEmail = onDocumentUpdated({
   await transporter.sendMail({
     from: smtpFrom.value(),
     to: after.customerEmail,
-    subject: `MakhanaX order confirmed #${orderId.slice(-6)}`,
+    subject: `MakhanaX order confirmed #${after.referenceNumber ?? orderId}`,
     text: buildTextEmail(orderId, after),
     html: buildHtmlEmail(orderId, after)
   });
@@ -203,7 +213,7 @@ function buildTextEmail(orderId: string, order: OrderRecord): string {
     '',
     `Total: ${formatPrice(order.total ?? 0)}`,
     `Payment method: ${(order.paymentMethod ?? '').toUpperCase()}`,
-    `Order ID: ${orderId}`,
+    `Order ID: ${order.referenceNumber ?? orderId}`,
     '',
     'We will update you when your order is shipped.',
     '',
@@ -221,7 +231,7 @@ function buildHtmlEmail(orderId: string, order: OrderRecord): string {
   return `
     <div style="font-family:Arial,sans-serif;color:#1b1c17;line-height:1.5;max-width:620px;margin:0 auto;padding:24px;">
       <h1 style="margin:0 0 10px;font-size:28px;">Your MakhanaX order is confirmed.</h1>
-      <p style="margin:0 0 20px;color:#555;">Hi ${escapeHtml(order.customerName || 'Customer')}, your order ID is <strong>#${escapeHtml(orderId.slice(-6))}</strong>.</p>
+      <p style="margin:0 0 20px;color:#555;">Hi ${escapeHtml(order.customerName || 'Customer')}, your order ID is <strong>#${escapeHtml(String(order.referenceNumber ?? orderId))}</strong>.</p>
       <table style="border-collapse:collapse;width:100%;margin:20px 0;">
         <thead><tr><th style="text-align:left;padding-bottom:8px;">Item</th><th style="padding-bottom:8px;">Qty</th><th style="text-align:right;padding-bottom:8px;">Amount</th></tr></thead>
         <tbody>${rows}</tbody>
