@@ -199,7 +199,10 @@ jobs:
           PY
 
       - name: Restore previous frontend on failure
-        if: ${{ failure() && steps.backup.outcome == 'success' && steps.deploy.outcome != 'skipped' }}
+        if: >-
+          failure() && steps.backup.outcome == 'success' && steps.deploy.outcome != 'skipped' &&
+          ((inputs.branch == 'test' && vars.NUMERIC_REFERENCES_TEST_ROLLBACK_READY == 'true') ||
+           (inputs.branch == 'prod' && vars.NUMERIC_REFERENCES_PROD_ROLLBACK_READY == 'true'))
         shell: bash
         run: |
           set -euo pipefail

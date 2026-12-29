@@ -17,7 +17,11 @@ concurrency:
 
 jobs:
   deploy:
-    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event != 'pull_request'
+    if: >-
+      github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event != 'pull_request' &&
+      ((github.event.workflow_run.head_branch == 'dev' && vars.NUMERIC_REFERENCES_DEV_READY == 'true') ||
+       (github.event.workflow_run.head_branch == 'test' && vars.NUMERIC_REFERENCES_TEST_READY == 'true') ||
+       (github.event.workflow_run.head_branch == 'prod' && vars.NUMERIC_REFERENCES_PROD_READY == 'true'))
     name: Deploy ${{ github.event.workflow_run.head_branch }}
     runs-on: ubuntu-latest
     environment:
@@ -129,7 +133,12 @@ jobs:
         run: npm run test:e2e:ci
 
       - name: Roll back hosting to previous deployment
-        if: failure() && steps.deploy-frontend.outcome == 'success' && steps.smoke-tests.outcome == 'failure' && steps.previous-deployment.outputs.run-id != ''
+        if: >-
+          failure() && steps.deploy-frontend.outcome == 'success' && steps.smoke-tests.outcome == 'failure' &&
+          steps.previous-deployment.outputs.run-id != '' &&
+          ((github.event.workflow_run.head_branch == 'dev' && vars.NUMERIC_REFERENCES_DEV_ROLLBACK_READY == 'true') ||
+           (github.event.workflow_run.head_branch == 'test' && vars.NUMERIC_REFERENCES_TEST_ROLLBACK_READY == 'true') ||
+           (github.event.workflow_run.head_branch == 'prod' && vars.NUMERIC_REFERENCES_PROD_ROLLBACK_READY == 'true'))
         env:
           PREVIOUS_RUN_ID: ${{ steps.previous-deployment.outputs.run-id }}
         run: |

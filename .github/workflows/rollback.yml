@@ -13,6 +13,11 @@ on:
         description: "Enter the GitHub commit SHA of the release to restore"
         required: true
         type: string
+      confirm_numbering_compatibility:
+        description: "I verified that this release supports numeric references"
+        required: true
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -32,6 +37,8 @@ jobs:
       AWS_BUCKET: ${{ inputs.target == 'development' && 'organic-ecommerce-frontend' || vars[inputs.target == 'test' && 'AWS_TEST_S3_BUCKET' || 'AWS_PRODUCTION_S3_BUCKET'] }}
       AWS_DISTRIBUTION: ${{ inputs.target == 'development' && 'E40NQJ7TZ8TY9' || vars[inputs.target == 'test' && 'AWS_TEST_DISTRIBUTION_ID' || 'AWS_PRODUCTION_DISTRIBUTION_ID'] }}
       IMMUTABLE_RELEASES_ENABLED: ${{ vars.AWS_DEV_IMMUTABLE_RELEASES_ENABLED }}
+      NUMBERING_READY: ${{ inputs.target == 'development' && vars.NUMERIC_REFERENCES_DEV_READY || inputs.target == 'test' && vars.NUMERIC_REFERENCES_TEST_READY || inputs.target == 'production' && vars.NUMERIC_REFERENCES_PROD_READY }}
+      NUMBERING_COMPATIBLE: ${{ inputs.confirm_numbering_compatibility }}
       OTHER_BUCKET: ${{ inputs.target == 'test' && vars.AWS_PRODUCTION_S3_BUCKET || inputs.target == 'production' && vars.AWS_TEST_S3_BUCKET || '' }}
       OTHER_DISTRIBUTION: ${{ inputs.target == 'test' && vars.AWS_PRODUCTION_DISTRIBUTION_ID || inputs.target == 'production' && vars.AWS_TEST_DISTRIBUTION_ID || '' }}
 
@@ -49,6 +56,7 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::Invalid release SHA."; exit 1; }
+          [ "$NUMBERING_READY" != true ] || [ "$NUMBERING_COMPATIBLE" = true ] || { echo "::error::Confirm that the selected release supports numeric references."; exit 1; }
           [[ "$TARGET" == development || "$TARGET" == test || "$TARGET" == production ]] || exit 1
           [[ "$AWS_BUCKET" =~ ^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$ ]] || { echo "::error::Invalid or missing S3 bucket."; exit 1; }
           [[ "$AWS_DISTRIBUTION" =~ ^E[A-Z0-9]+$ ]] || { echo "::error::Invalid or missing CloudFront distribution."; exit 1; }

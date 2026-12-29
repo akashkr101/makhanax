@@ -214,7 +214,7 @@ export class CheckoutComponent {
         userId,
         'order_placed',
         'Order Placed Successfully',
-        `Your order #${createdOrder.id.slice(-6)} has been placed. Payment is due on delivery.`,
+        `Your order #${createdOrder.referenceNumber ?? createdOrder.id} has been placed. Payment is due on delivery.`,
         'email',
         createdOrder.id
       );

@@ -51,6 +51,7 @@ await test('Backend and frontend enforce authentication, trusted pricing, and re
   try {
     await testEnvironment.clearFirestore();
     await testEnvironment.withSecurityRulesDisabled(async (context) => {
+      await setDoc(doc(context.firestore(), 'reference-counters', 'orders'), { value: 0, requestId: '' });
       await setDoc(doc(context.firestore(), 'products', 'p1'), {
         name: 'Makhana',
         size: '250g',

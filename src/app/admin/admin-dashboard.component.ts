@@ -288,7 +288,7 @@ export class AdminDashboardComponent implements OnInit, OnDestroy {
   protected downloadOrdersReport(): void {
     const headers = ['Order ID', 'Customer name', 'Email', 'Items', 'Total', 'Payment method', 'Placed', 'Status'];
     const rows = this.filteredOrders().map((order) => [
-      order.id,
+      order.referenceNumber ?? order.id,
       this.customerNameForOrder(order),
       this.customerEmailForOrder(order),
       order.items.map((item) => `${item.quantity} x ${item.name} (${item.size})`).join('; '),
@@ -377,6 +377,7 @@ export class AdminDashboardComponent implements OnInit, OnDestroy {
     if (!search) return true;
     return [
       order.id,
+      String(order.referenceNumber ?? ''),
       this.customerNameForOrder(order),
       this.customerEmailForOrder(order),
       order.paymentMethod,

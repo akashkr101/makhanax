@@ -3,6 +3,7 @@ import { getApp, getApps, initializeApp } from 'firebase/app';
 import { collection, doc, getDocsFromServer, getFirestore, onSnapshot, query, runTransaction, updateDoc, where } from 'firebase/firestore';
 import { environment } from '../../../environments/environment';
 import { canAdvanceOrderStatus, ORDER_STATUS_SEQUENCE } from './order-lifecycle';
+import { nextReference, runReferenceTransaction } from './reference-number';
 
 export type OrderStatus = 'New' | 'Confirmed' | 'Shipped' | 'Delivered' | 'Cancelled';
 
@@ -17,6 +18,7 @@ export interface OrderLineItem {
 
 export interface OrderRecord {
   id: string;
+  referenceNumber?: number;
   userId: string;
   customerName: string;
   customerEmail: string;
@@ -162,10 +164,12 @@ export class OrderHistoryService {
       const productIds = [...quantities.keys()];
       if (!productIds.length || productIds.length > 8 || order.items.length > 50) throw new Error('Orders support up to 8 distinct products.');
       const ref = doc(this.firestore, 'orders', `${userId}-${requestId}`);
-      const created = await runTransaction(this.firestore, async (transaction) => {
+      const counterRef = doc(this.firestore, 'reference-counters', 'orders');
+      const created = await runReferenceTransaction(this.firestore, async (transaction, attempt) => {
         const existing = await transaction.get(ref);
         if (existing.exists()) return { ...existing.data(), id: existing.id } as OrderRecord;
         const products = await Promise.all(productIds.map((id) => transaction.get(doc(this.firestore, 'products', id))));
+        const referenceNumber = await nextReference(transaction, this.firestore, 'orders', attempt);
         let totalCents = 0;
         const items = products.map((product, slot) => {
           const data = product.data();
@@ -184,7 +188,8 @@ export class OrderHistoryService {
           throw new Error('Prices have changed. Refresh your cart before placing the order.');
         }
         const payload = {
-          ...details, userId, requestId, productIds, inventory: Object.fromEntries(items.map((item) => [item.productId, item])),
+          ...details, userId, requestId, referenceNumber,
+          productIds, inventory: Object.fromEntries(items.map((item) => [item.productId, item])),
           lineTotals: Array.from({ length: 8 }, (_, slot) => items[slot]
             ? Math.round(items[slot].price * 100) * items[slot].quantity : 0),
           items, totalCents, total: totalCents / 100, paymentMethod: 'cod',
@@ -194,6 +199,7 @@ export class OrderHistoryService {
         products.forEach((product) => transaction.update(product.ref, {
           stock: product.data()!['stock'] - quantities.get(product.id)!, inventoryOrderId: ref.id, inventoryAction: 'New'
         }));
+        transaction.set(counterRef, { value: referenceNumber, requestId });
         transaction.set(ref, payload);
         return { ...payload, id: ref.id };
       });

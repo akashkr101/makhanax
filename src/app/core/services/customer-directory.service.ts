@@ -6,6 +6,7 @@ import { UserRole } from './auth.service';
 
 export interface CustomerRecord {
   id: string;
+  referenceNumber?: number;
   displayName: string;
   email: string;
   phoneNumber: string;
@@ -39,6 +40,7 @@ export class CustomerDirectoryService {
         const data = customerDoc.data();
         return {
           id: customerDoc.id,
+          referenceNumber: data['referenceNumber'],
           displayName: data['displayName'] ?? '',
           email: data['email'] ?? '',
           phoneNumber: data['phoneNumber'] ?? '',

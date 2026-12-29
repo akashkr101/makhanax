@@ -15,10 +15,15 @@ await test('Spark orders enforce prices, atomic stock, access limits, and retry-
   });
   const app = initializeApp({ projectId, apiKey: 'demo-key', authDomain: `${projectId}.firebaseapp.com` });
   const db = getFirestore(app);
-  connectFirestoreEmulator(db, '127.0.0.1', 8081);
-  const auth = getAuth(app);
-  connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true });
-  const uid = (await signInAnonymously(auth)).user.uid;
+  const mockUid = process.env.FIRESTORE_TEST_MOCK_UID;
+  connectFirestoreEmulator(db, '127.0.0.1', 8081, mockUid
+    ? { mockUserToken: { sub: mockUid, user_id: mockUid } } : undefined);
+  let uid = mockUid;
+  if (!uid) {
+    const auth = getAuth(app);
+    connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true });
+    uid = (await signInAnonymously(auth)).user.uid;
+  }
   globalThis.localStorage = { getItem: () => null, setItem: () => {} };
   const orders = new OrderHistoryService();
   const input = (items) => ({
@@ -34,6 +39,7 @@ await test('Spark orders enforce prices, atomic stock, access limits, and retry-
   try {
     await env.clearFirestore();
     await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'reference-counters', 'orders'), { value: 0, requestId: '' });
       for (let index = 0; index < 9; index += 1) {
         await setDoc(doc(ctx.firestore(), 'products', `p${index}`), {
           name: `Product ${index}`, size: '250g', price: 200, stock: 100,
@@ -54,7 +60,10 @@ await test('Spark orders enforce prices, atomic stock, access limits, and retry-
     const attemptForgery = async (requestId, changes, productChanges) => {
       const orderId = `${uid}-${requestId}`;
       const batch = writeBatch(db);
-      batch.set(doc(db, 'orders', orderId), { ...payload, requestId, ...changes });
+      const counterRef = doc(db, 'reference-counters', 'orders');
+      const value = (await getDoc(counterRef)).data().value + 1;
+      batch.set(counterRef, { value, requestId });
+      batch.set(doc(db, 'orders', orderId), { ...payload, requestId, referenceNumber: value, ...changes });
       if (productChanges) batch.update(doc(db, 'products', 'p0'), {
         inventoryOrderId: orderId, inventoryAction: 'New', ...productChanges,
       });
